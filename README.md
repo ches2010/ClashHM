@@ -82,7 +82,7 @@ bash scripts/build-hap.sh debug
 
 ## CI：自动构建未签名 HAP 与发布
 
-- 工作流 `.github/workflows/build-unsigned-hap.yml`：
+- 工作流 `.github/workflows/build-unsigned-hap.yml`（含 `core` job：公开 NDK + 补丁 Go 自动编 `libclash.so`）：
   - push main / PR → 构建未签名 HAP 并上传 artifact
   - push tag `v*` 或 Actions 手动填 tag → 自动创建/更新 GitHub Release（附 `ClashHM-<tag>-unsigned.hap` + `SHA256SUMS.txt`）
 - Command Line Tools 受华为许可限制不可公开分发，需要先配置来源：见 [docs/ci.md](docs/ci.md)

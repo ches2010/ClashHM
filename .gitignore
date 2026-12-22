@@ -29,3 +29,6 @@ third_party/gvisor/
 node_modules/
 .DS_Store
 *.log
+
+# 本地 Go 补丁工具链
+.toolchain/

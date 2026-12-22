@@ -29,12 +29,24 @@ Secrets：`CLT_URL`（zip 直链 URL，Actions 运行时能访问）；可选 `C
 
 > 未配置任何来源时，`scripts/ci/fetch-clt.sh` 会直接失败并提示 `docs/ci.md`。
 
-## 二、可选：带真实内核的 HAP
+## 二、内核自动构建（core job）
 
-- 默认（未配 `CORE_SO_URL`）：仓库里没有 `entry/libs/arm64-v8a/libclash.so`，CMake 自动改用 `entry/src/main/cpp/core_stub.cpp`。
-  产物可安装、可启动、可授权 VPN、可创建 TUN，但点「连接」会在内核启动处失败（返回码 3）——用于验证 UI / VPN 扩展链路。
-- 要带真内核：在具备 OHOS Go 工具链的机器上执行 `scripts/build-core.sh` 得到 `libclash.so`，
-  上传到可访问 URL，配 Secrets：`CORE_SO_URL`（+ 可选 `CORE_SO_SHA256`）。workflow 会下载并链接真内核。
+workflow 里有一个 `core` job，**不依赖华为账号 / CLT**，全用公开资源：
+
+1. `actions/setup-go` 按 `.go-version`（1.27.5）装 Go；
+2. `scripts/ci/fetch-ohos-ndk.sh`：从公开源 `repo.huaweicloud.com/openharmony/os/<release>/ohos-sdk-windows_linux-public.tar.gz`
+   边下边解，只取出 `ohos-sdk/linux/native-linux-x64-26.0.0.38-Beta.zip`（可用 `OHOS_RELEASE` / `OHOS_NDK_MEMBER` 覆盖）；
+3. `scripts/ci/build-core-ci.sh`：
+   - 把 `.ci/patches/go-ohos-arm64.patch`（musl/dlopen 修复，GPL-3.0，来自 ArkClash，见 NOTICE.md）打到本地 Go 拷贝上；
+   - `cd native/bridge && go mod tidy`；
+   - `CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-unknown-linux-ohos-clang go build -buildmode=c-shared -tags with_gvisor ... -o entry/libs/arm64-v8a/libclash.so`
+4. 上传 artifact `libclash`。
+
+`build` job `needs: core`，会先下载 `libclash` 放进 `entry/libs/arm64-v8a/`：
+- core 成功 → CMake 链接真内核；
+- core 失败 → 自动退回 `core_stub.cpp`（连接会失败，返回码 3），HAP 仍可构建（用来验证界面/VPN 扩展链路）。
+
+> 本地也可以用 `scripts/ci/build-core-ci.sh`（需自备 OHOS_SDK）或原来的 `scripts/build-core.sh`。
 
 ## 三、触发
 
@@ -61,3 +73,4 @@ gh workflow run build-unsigned-hap.yml -f tag=v0.2.0
 3. `hvigor/hvigor-config.json5` 的 `modelVersion` 与 SDK 不匹配时需要同步。
 4. `module.json5` 未声明 `ohos.permission.VPN`（可运行的参考项目也未声明，靠 `vpn` 类型扩展）；如你的 SDK 要求声明，按错误提示补回并在 AGC 申请 ACL。
 5. 缺 `runtime.yaml`（M3 才生成）：带真内核时会因找不到配置报错，属阶段性预期。
+6. core job 首次跑还要验证：`go mod tidy` 能否拉到 `github.com/metacubex/mihomo v1.7.0`、Go 补丁能否干净打到 1.27.5、`-tags with_gvisor` 是否足够（如缺 OHOS 适配可能需要参考 ArkClash 补 mihomo 补丁）。

@@ -20,8 +20,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 内核：用公开 OpenHarmony NDK + 打补丁的 Go 交叉编译 libclash.so（不需要华为账号 / CLT）
+  core:
+    name: Build core (libclash.so)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: native/bridge/go.sum
+
+      - name: 获取 OpenHarmony NDK（公开源）
+        run: bash scripts/ci/fetch-ohos-ndk.sh
+
+      - name: 交叉编译内核
+        run: bash scripts/ci/build-core-ci.sh
+
+      - name: 上传 libclash artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libclash
+          path: entry/libs/arm64-v8a/libclash.so
+          retention-days: 7
+
   build:
     name: Build unsigned HAP
+    needs: core
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,6 +67,21 @@ jobs:
       - name: 敏感文件检查
         run: bash scripts/check-secrets.sh
 
+      - name: 下载内核 artifact（core job 成功时）
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: libclash
+          path: entry/libs/arm64-v8a
+
+      - name: 检查内核库
+        run: |
+          if [ -f entry/libs/arm64-v8a/libclash.so ]; then
+            echo "将链接真实内核：$(du -h entry/libs/arm64-v8a/libclash.so | cut -f1)"
+          else
+            echo "::warning::没有 libclash.so（core job 失败？），CMake 将退回 core_stub.cpp，连接会失败"
+          fi
+
       - name: 获取 HarmonyOS Command Line Tools
         env:
           GH_TOKEN: ${{ secrets.HARMONYOS_TOOLS_TOKEN }}
@@ -47,24 +90,6 @@ jobs:
           CLT_URL: ${{ secrets.CLT_URL }}
           CLT_SHA256: ${{ secrets.CLT_SHA256 }}
         run: bash scripts/ci/fetch-clt.sh
-
-      - name: 可选下载预编译内核 libclash.so
-        env:
-          CORE_SO_URL: ${{ secrets.CORE_SO_URL }}
-          CORE_SO_SHA256: ${{ secrets.CORE_SO_SHA256 }}
-        run: |
-          set -euo pipefail
-          if [ -n "${CORE_SO_URL:-}" ]; then
-            mkdir -p entry/libs/arm64-v8a
-            curl -fsSL --retry 3 -o entry/libs/arm64-v8a/libclash.so "$CORE_SO_URL"
-            if [ -n "${CORE_SO_SHA256:-}" ]; then
-              actual="$(sha256sum entry/libs/arm64-v8a/libclash.so | awk '{print $1}')"
-              [ "$actual" = "$CORE_SO_SHA256" ] || { echo "::error::libclash.so SHA256 不匹配"; exit 1; }
-            fi
-            echo "已下载 libclash.so（将链接真实内核）"
-          else
-            echo "未配置 CORE_SO_URL，跳过（CMake 将使用 core_stub.cpp，连接会失败）"
-          fi
 
       - name: 生成 build-profile.json5（未签名）
         run: python3 scripts/ci/make-build-profile.py
