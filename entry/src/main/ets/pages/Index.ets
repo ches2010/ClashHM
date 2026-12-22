@@ -174,13 +174,9 @@ struct Index {
   }
 
   private onMode(mode: string): void {
-    ClashApi.setMode(mode)
-      .then((): void => {
-        this.hint = '模式：' + mode;
-      })
-      .catch((err: BusinessError): void => {
-        this.fail('切换模式失败：', err);
-      });
+    // 走命令通道（mihomo 的 /configs 改模式需要 PATCH，HarmonyOS http 没有 PATCH）
+    ConnectionService.requestMode(mode);
+    this.hint = '已请求切换模式：' + mode;
   }
 
   private activeNodes(): string[] {

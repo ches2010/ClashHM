@@ -19,6 +19,9 @@ export interface VpnCommand {
   dnsHijack: string;
   /** 热重载序号：UI 改完配置后写入新的时间戳，VPN 扩展轮询到后调 reloadConfig() */
   reloadAt: number;
+  /** 模式切换：UI 写入目标模式（rule/global/direct）与时间戳，VPN 扩展轮询到后调 setMode() */
+  modeRequest: string;
+  modeAt: number;
 }
 
 /** vpn-status.json（docs/technical-plan.md 5.2） */

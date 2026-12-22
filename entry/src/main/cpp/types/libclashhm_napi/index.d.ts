@@ -5,6 +5,7 @@ declare const nativeCore: {
   validateConfig(yamlPath: string): string;
   version(): string;
   lastError(): string;
+  setMode(mode: string): number;
 };
 
 export default nativeCore;

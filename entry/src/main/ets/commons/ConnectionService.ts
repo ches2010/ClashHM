@@ -122,7 +122,9 @@ export class ConnectionService {
       inet4Address: '172.19.0.1/30',
       inet6Address: 'fdfe:dcba:9876::1/126',
       dnsHijack: '172.19.0.2:53',
-      reloadAt: 0
+      reloadAt: 0,
+      modeRequest: '',
+      modeAt: 0
     };
 
     let denied: boolean = false;
@@ -222,6 +224,22 @@ export class ConnectionService {
     cmd.reloadAt = Date.now();
     SessionStore.writeCommand(ctx.filesDir, cmd);
     DiagLog.info('CONN', 'reload requested');
+  }
+
+  /** 请求切换出站模式：写 modeRequest/modeAt，VPN 扩展轮询到后调 CoreBridge.setMode() */
+  static requestMode(mode: string): void {
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx === null) {
+      return;
+    }
+    const cmd: VpnCommand | undefined = SessionStore.readCommand(ctx.filesDir);
+    if (cmd === undefined || cmd.sessionId !== ConnectionService.sessionId) {
+      return;
+    }
+    cmd.modeRequest = mode;
+    cmd.modeAt = Date.now();
+    SessionStore.writeCommand(ctx.filesDir, cmd);
+    DiagLog.info('CONN', 'mode requested: ' + mode);
   }
 
   static async disconnect(): Promise<void> {

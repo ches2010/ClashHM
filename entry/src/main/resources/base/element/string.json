@@ -4,6 +4,7 @@
     { "name": "EntryAbility_desc", "value": "ClashHM" },
     { "name": "EntryAbility_label", "value": "ClashHM" },
     { "name": "vpn_ability_desc", "value": "ClashHM VPN extension" },
-    { "name": "vpn_permission_reason", "value": "用于建立系统 VPN 隧道以代理网络流量" }
+    { "name": "vpn_permission_reason", "value": "用于建立系统 VPN 隧道以代理网络流量" },
+    { "name": "special_scenario_reason", "value": "VPN 连接期间保持后台运行，避免代理中断" }
   ]
 }

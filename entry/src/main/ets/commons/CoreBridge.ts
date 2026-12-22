@@ -33,6 +33,7 @@ interface NativeCore {
   validateConfig(yamlPath: string): string;
   version(): string;
   lastError(): string;
+  setMode(mode: string): number;
 }
 
 const core: NativeCore = nativeCore as NativeCore;
@@ -63,5 +64,10 @@ export class CoreBridge {
   /** 最近一次失败原因（成功后清空） */
   static lastError(): string {
     return core.lastError();
+  }
+
+  /** 切换出站模式：rule / global / direct（tunnel.SetMode） */
+  static setMode(mode: string): number {
+    return core.setMode(mode);
   }
 }

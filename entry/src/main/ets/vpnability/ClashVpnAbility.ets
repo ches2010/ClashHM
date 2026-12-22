@@ -21,6 +21,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
   private sessionId: string = '';
   private coreVersion: string = '';
   private lastReloadAt: number = 0;
+  private lastModeAt: number = 0;
   private commandTimer: number = -1;
   private cleaned: boolean = false;
   private stopping?: Promise<void>;
@@ -168,6 +169,21 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
         DiagLog.error('VPN', 'reloadConfig failed: ' + detail);
       } else {
         DiagLog.info('VPN', 'config reloaded');
+      }
+    }
+    if (command.modeAt > this.lastModeAt) {
+      this.lastModeAt = command.modeAt;
+      const code: number = CoreBridge.setMode(command.modeRequest);
+      if (code === CoreCode.OK) {
+        DiagLog.info('VPN', 'mode set to ' + command.modeRequest);
+      } else {
+        let detail: string = '';
+        try {
+          detail = CoreBridge.lastError();
+        } catch (_e) {
+          detail = '';
+        }
+        DiagLog.error('VPN', 'setMode failed code=' + code + ' ' + detail);
       }
     }
   }

@@ -7,6 +7,7 @@ extern "C" {
 int ClashStartVpn(const char *sessionJson, int fd);
 int ClashStopVpn(void);
 int ClashReloadConfig(void);
+int ClashSetMode(const char *mode);
 char *ClashValidateConfig(const char *yamlPath);
 char *ClashCoreVersion(void);
 char *ClashLastError(void);
@@ -78,6 +79,17 @@ napi_value JsValidateConfig(napi_env env, napi_callback_info info) {
     return ToString(env, out);
 }
 
+napi_value JsSetMode(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) {
+        return ToInt32(env, 1);
+    }
+    std::string mode = ReadString(env, args[0]);
+    return ToInt32(env, ClashSetMode(mode.c_str()));
+}
+
 napi_value JsLastError(napi_env env, napi_callback_info info) {
     (void)info;
     char *res = ClashLastError();
@@ -109,6 +121,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"validateConfig", nullptr, JsValidateConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, JsVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"lastError", nullptr, JsLastError, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setMode", nullptr, JsSetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

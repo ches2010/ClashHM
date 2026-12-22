@@ -10,10 +10,12 @@ import "C"
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 	"unsafe"
 
 	mlog "github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 // 返回码（ArkTS 侧再映射为 docs/technical-plan.md 5.5 的 E_* 错误码）
@@ -149,6 +151,27 @@ func ClashValidateConfig(yamlPath *C.char) *C.char {
 		return C.CString(`{"ok":false,"message":"marshal failed"}`)
 	}
 	return C.CString(string(res))
+}
+
+// ClashSetMode 切换出站模式：rule / global / direct（对应 mihomo tunnel.SetMode）。
+//
+//export ClashSetMode
+func ClashSetMode(mode *C.char) C.int {
+	if mode == nil {
+		return C.int(CodeInvalidArg)
+	}
+	switch strings.ToLower(strings.TrimSpace(C.GoString(mode))) {
+	case "rule":
+		tunnel.SetMode(tunnel.Rule)
+	case "global":
+		tunnel.SetMode(tunnel.Global)
+	case "direct":
+		tunnel.SetMode(tunnel.Direct)
+	default:
+		setLastError("unsupported mode: " + C.GoString(mode))
+		return C.int(CodeInvalidArg)
+	}
+	return C.int(CodeOK)
 }
 
 // ClashCoreVersion 返回内核版本（取 Go build info 中的 mihomo 模块版本）。
