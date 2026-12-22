@@ -9,6 +9,7 @@ import { BackgroundKeepAlive } from './BackgroundKeepAlive';
 import { DiagLog } from './DiagLog';
 import { ConfigService } from './ConfigService';
 import { GeoAssets } from './GeoAssets';
+import { WidgetService } from './WidgetService';
 
 const DOMAIN: number = 0xF1C2;
 const TAG: string = 'ClashHM-Conn';
@@ -69,6 +70,10 @@ export class ConnectionService {
     ConnectionService.listeners.forEach((fn: (snapshot: ConnectionSnapshot) => void): void => {
       fn(snap);
     });
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx !== null) {
+      WidgetService.refresh(ctx);
+    }
   }
 
   private static vpnWant(): Want {

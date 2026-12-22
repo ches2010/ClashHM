@@ -6,6 +6,7 @@ import { DiagExport } from '../commons/DiagExport';
 import { ProfileStore, ProfileMeta } from '../commons/ProfileStore';
 import { ConfigService } from '../commons/ConfigService';
 import { ClashApi, ProxyGroup, DelayResult } from '../commons/ClashApi';
+import { mediaquery } from '@kit.ArkUI';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
 
@@ -26,11 +27,18 @@ struct Index {
   @State groups: ProxyGroup[] = [];
   @State activeGroup: string = '';
   @State delays: DelayRow[] = [];
+  @State isWide: boolean = false;
+  private wideListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
     DiagLog.init(ctx.filesDir, 'ui');
     DiagLog.info('UI', 'Index aboutToAppear');
+    this.wideListener = mediaquery.matchMediaSync('(min-width: 600vp)');
+    this.isWide = this.wideListener.matches;
+    this.wideListener.on('change', (result: mediaquery.MediaQueryResult): void => {
+      this.isWide = result.matches;
+    });
     ConnectionService.init(ctx);
     ConnectionService.onChange((snapshot: ConnectionSnapshot): void => {
       this.state = snapshot.state;
@@ -41,6 +49,12 @@ struct Index {
       }
     });
     this.state = ConnectionService.getState();
+  }
+
+  aboutToDisappear(): void {
+    if (this.wideListener !== null) {
+      this.wideListener.off('change');
+    }
   }
 
   private ctx(): common.UIAbilityContext {
@@ -208,134 +222,172 @@ struct Index {
     return name;
   }
 
-  build() {
-    Scroll() {
-      Column({ space: 12 }) {
-        Text('ClashHM')
-          .fontSize(26)
-          .fontWeight(FontWeight.Bold)
-        Text('状态：' + this.state)
-          .fontSize(15)
-        if (this.detail.length > 0) {
-          Text(this.detail)
+  @Builder
+  headerSection() {
+    Text('ClashHM')
+      .fontSize(26)
+      .fontWeight(FontWeight.Bold)
+    Text('状态：' + this.state)
+      .fontSize(15)
+    if (this.detail.length > 0) {
+      Text(this.detail)
+        .fontSize(12)
+        .opacity(0.6)
+    }
+    Row({ space: 10 }) {
+      Button(this.state === ConnectionState.CONNECTED ? '断开' : '连接')
+        .width(140)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.onToggle();
+        })
+      Button('导出日志')
+        .width(140)
+        .enabled(!this.busy)
+        .onClick((): void => {
+          this.onExport();
+        })
+    }
+
+    if (this.exportHint.length > 0) {
+      Text(this.exportHint)
+        .fontSize(11)
+        .opacity(0.6)
+    }
+  }
+
+  @Builder
+  subscriptionSection() {
+    Divider()
+    Text('订阅')
+      .fontSize(16)
+    TextInput({ placeholder: '订阅 URL（Clash YAML，https）', text: this.subUrl })
+      .width('100%')
+      .onChange((value: string): void => {
+        this.subUrl = value;
+      })
+    Button('导入 / 更新订阅')
+      .width('100%')
+      .enabled(!this.busy)
+      .onClick((): void => {
+        this.onImport();
+      })
+  }
+
+  @Builder
+  proxySection() {
+    Divider()
+    Text('代理')
+      .fontSize(16)
+    Row({ space: 10 }) {
+      Button('刷新节点')
+        .width(120)
+        .enabled(this.state === ConnectionState.CONNECTED)
+        .onClick((): void => {
+          this.refreshProxies();
+        })
+      Button('测速')
+        .width(100)
+        .enabled(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0)
+        .onClick((): void => {
+          this.onDelay();
+        })
+    }
+    Row({ space: 10 }) {
+      Button('规则')
+        .width(80)
+        .enabled(this.state === ConnectionState.CONNECTED)
+        .onClick((): void => {
+          this.onMode('rule');
+        })
+      Button('全局')
+        .width(80)
+        .enabled(this.state === ConnectionState.CONNECTED)
+        .onClick((): void => {
+          this.onMode('global');
+        })
+      Button('直连')
+        .width(80)
+        .enabled(this.state === ConnectionState.CONNECTED)
+        .onClick((): void => {
+          this.onMode('direct');
+        })
+    }
+    if (this.hint.length > 0) {
+      Text(this.hint)
+        .fontSize(12)
+        .opacity(0.7)
+    }
+  }
+
+  @Builder
+  groupsSection() {
+    if (this.groups.length > 0) {
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(this.groups, (g: ProxyGroup): void => {
+          Button(g.name)
             .fontSize(12)
-            .opacity(0.6)
-        }
-        Row({ space: 10 }) {
-          Button(this.state === ConnectionState.CONNECTED ? '断开' : '连接')
-            .width(140)
-            .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+            .height(30)
+            .margin(4)
             .onClick((): void => {
-              this.onToggle();
+              this.activeGroup = g.name;
+              this.delays = [];
             })
-          Button('导出日志')
-            .width(140)
-            .enabled(!this.busy)
-            .onClick((): void => {
-              this.onExport();
-            })
-        }
-
-        if (this.exportHint.length > 0) {
-          Text(this.exportHint)
-            .fontSize(11)
-            .opacity(0.6)
-        }
-
-        Divider()
-
-        Text('订阅')
-          .fontSize(16)
-        TextInput({ placeholder: '订阅 URL（Clash YAML，https）', text: this.subUrl })
-          .width('100%')
-          .onChange((value: string): void => {
-            this.subUrl = value;
-          })
-        Button('导入 / 更新订阅')
-          .width('100%')
-          .enabled(!this.busy)
-          .onClick((): void => {
-            this.onImport();
-          })
-
-        Divider()
-
-        Text('代理')
-          .fontSize(16)
-        Row({ space: 10 }) {
-          Button('刷新节点')
-            .width(120)
-            .enabled(this.state === ConnectionState.CONNECTED)
-            .onClick((): void => {
-              this.refreshProxies();
-            })
-          Button('测速')
-            .width(100)
-            .enabled(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0)
-            .onClick((): void => {
-              this.onDelay();
-            })
-        }
-        Row({ space: 10 }) {
-          Button('规则')
-            .width(80)
-            .enabled(this.state === ConnectionState.CONNECTED)
-            .onClick((): void => {
-              this.onMode('rule');
-            })
-          Button('全局')
-            .width(80)
-            .enabled(this.state === ConnectionState.CONNECTED)
-            .onClick((): void => {
-              this.onMode('global');
-            })
-          Button('直连')
-            .width(80)
-            .enabled(this.state === ConnectionState.CONNECTED)
-            .onClick((): void => {
-              this.onMode('direct');
-            })
-        }
-        if (this.hint.length > 0) {
-          Text(this.hint)
-            .fontSize(12)
-            .opacity(0.7)
-        }
-        if (this.groups.length > 0) {
-          Flex({ wrap: FlexWrap.Wrap }) {
-            ForEach(this.groups, (g: ProxyGroup): void => {
-              Button(g.name)
-                .fontSize(12)
-                .height(30)
-                .margin(4)
-                .onClick((): void => {
-                  this.activeGroup = g.name;
-                  this.delays = [];
-                })
-            }, (g: ProxyGroup): string => g.name)
-          }
-          .width('100%')
-        }
-        if (this.activeNodes().length > 0) {
-          Text('分组：' + this.activeGroup)
-            .fontSize(13)
-            .opacity(0.8)
-          Flex({ wrap: FlexWrap.Wrap }) {
-            ForEach(this.activeNodes(), (node: string): void => {
-              Button(this.nodeLabel(node))
-                .fontSize(11)
-                .height(30)
-                .margin(3)
-                .onClick((): void => {
-                  this.onSelectNode(node);
-                })
-            }, (node: string): string => node)
-          }
-          .width('100%')
-        }
+        }, (g: ProxyGroup): string => g.name)
       }
       .width('100%')
-      .padding(16)
+    }
+    if (this.activeNodes().length > 0) {
+      Text('分组：' + this.activeGroup)
+        .fontSize(13)
+        .opacity(0.8)
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(this.activeNodes(), (node: string): void => {
+          Button(this.nodeLabel(node))
+            .fontSize(11)
+            .height(30)
+            .margin(3)
+            .onClick((): void => {
+              this.onSelectNode(node);
+            })
+        }, (node: string): string => node)
+      }
+      .width('100%')
+    }
+  }
+
+  build() {
+    Scroll() {
+      if (this.isWide) {
+        Row({ space: 16 }) {
+          Column({ space: 12 }) {
+            this.headerSection()
+            this.subscriptionSection()
+          }
+          .width('46%')
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 12 }) {
+            this.proxySection()
+            this.groupsSection()
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+        .padding(16)
+      } else {
+        Column({ space: 12 }) {
+          this.headerSection()
+          this.subscriptionSection()
+          this.proxySection()
+          this.groupsSection()
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(16)
+      }
     }
     .width('100%')
     .height('100%')

@@ -43,6 +43,20 @@
     ],
     "extensionAbilities": [
       {
+        "name": "EntryFormAbility",
+        "srcEntry": "./ets/formability/EntryFormAbility.ets",
+        "label": "$string:EntryAbility_label",
+        "description": "$string:widget_desc",
+        "type": "form",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      },
+      {
         "name": "ClashVpnAbility",
         "srcEntry": "./ets/vpnability/ClashVpnAbility.ets",
         "type": "vpn",

@@ -1,5 +1,6 @@
 import { abilityAccessCtrl, bundleManager, common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { notificationManager } from '@kit.NotificationKit';
 import { BusinessError, runningLock } from '@kit.BasicServicesKit';
 import { DiagLog } from './DiagLog';
 
@@ -20,6 +21,9 @@ export class BackgroundKeepAlive {
   private static taskId: number = -1;
   private static mode: KeepAliveMode = 'none';
   private static lock: runningLock.RunningLock | null = null;
+  private static notificationId: number = -1;
+  private static progressTimer: number = -1;
+  private static progressTick: number = 0;
 
   static isRunning(): boolean {
     return BackgroundKeepAlive.taskId >= 0;
@@ -221,6 +225,66 @@ export class BackgroundKeepAlive {
     }
   }
 
+  /** dataTransfer（实况窗）档：周期性刷新实况窗进度，保持任务活跃 */
+  private static startProgressUpdates(notificationId: number): void {
+    BackgroundKeepAlive.notificationId = notificationId;
+    BackgroundKeepAlive.progressTick = 0;
+    if (BackgroundKeepAlive.progressTimer >= 0) {
+      clearInterval(BackgroundKeepAlive.progressTimer);
+    }
+    BackgroundKeepAlive.progressTimer = setInterval((): void => {
+      BackgroundKeepAlive.publishLiveView();
+    }, 30000);
+    BackgroundKeepAlive.publishLiveView();
+  }
+
+  private static stopProgressUpdates(): void {
+    if (BackgroundKeepAlive.progressTimer >= 0) {
+      clearInterval(BackgroundKeepAlive.progressTimer);
+      BackgroundKeepAlive.progressTimer = -1;
+    }
+    const id: number = BackgroundKeepAlive.notificationId;
+    BackgroundKeepAlive.notificationId = -1;
+    if (id >= 0) {
+      try {
+        notificationManager.cancel(id);
+      } catch (_e) {
+      }
+    }
+  }
+
+  private static async publishLiveView(): Promise<void> {
+    const id: number = BackgroundKeepAlive.notificationId;
+    if (id < 0) {
+      return;
+    }
+    BackgroundKeepAlive.progressTick = (BackgroundKeepAlive.progressTick + 1) % 98;
+    const value: number = BackgroundKeepAlive.progressTick + 1;
+    try {
+      await notificationManager.publish({
+        id: id,
+        notificationSlotType: notificationManager.SlotType.LIVE_VIEW,
+        isAlertOnce: true,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
+          systemLiveView: {
+            typeCode: 8,
+            title: 'ClashHM VPN',
+            text: '代理运行中',
+            progress: { currentValue: value, isPercentage: true }
+          }
+        },
+        template: {
+          name: 'downloadTemplate',
+          data: { title: 'ClashHM VPN', fileName: '代理运行中', progressValue: value }
+        }
+      });
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      DiagLog.warn('KEEP', 'liveview publish failed: ' + (e.message ?? String(err)));
+    }
+  }
+
   static async start(context: common.UIAbilityContext, bundleName: string, abilityName: string): Promise<void> {
     if (BackgroundKeepAlive.taskId >= 0) {
       return;
@@ -257,10 +321,14 @@ export class BackgroundKeepAlive {
 
     BackgroundKeepAlive.taskId = task.continuousTaskId ?? -1;
     BackgroundKeepAlive.mode = mode;
+    if (mode === 'dataTransfer') {
+      BackgroundKeepAlive.startProgressUpdates(task.notificationId ?? -1);
+    }
     DiagLog.info('KEEP', `started mode=${mode} taskId=${BackgroundKeepAlive.taskId}`);
   }
 
   static async stop(context: common.UIAbilityContext): Promise<void> {
+    BackgroundKeepAlive.stopProgressUpdates();
     BackgroundKeepAlive.releaseLock();
     const id: number = BackgroundKeepAlive.taskId;
     BackgroundKeepAlive.taskId = -1;
