@@ -120,7 +120,8 @@ export class ConnectionService {
       configPath: `${filesDir}/config/runtime.yaml`,
       inet4Address: '172.19.0.1/30',
       inet6Address: 'fdfe:dcba:9876::1/126',
-      dnsHijack: '172.19.0.2:53'
+      dnsHijack: '172.19.0.2:53',
+      reloadAt: 0
     };
 
     let denied: boolean = false;
@@ -200,6 +201,21 @@ export class ConnectionService {
     } finally {
       VpnAuthorization.unsubscribe();
     }
+  }
+
+  /** 通知 VPN 扩展热重载配置（写入新的 reloadAt，扩展轮询到后调 reloadConfig） */
+  static requestReload(): void {
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx === null) {
+      return;
+    }
+    const cmd: VpnCommand | undefined = SessionStore.readCommand(ctx.filesDir);
+    if (cmd === undefined || cmd.sessionId !== ConnectionService.sessionId) {
+      return;
+    }
+    cmd.reloadAt = Date.now();
+    SessionStore.writeCommand(ctx.filesDir, cmd);
+    DiagLog.info('CONN', 'reload requested');
   }
 
   static async disconnect(): Promise<void> {

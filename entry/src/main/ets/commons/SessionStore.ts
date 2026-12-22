@@ -17,6 +17,8 @@ export interface VpnCommand {
   inet4Address: string;
   inet6Address: string;
   dnsHijack: string;
+  /** 热重载序号：UI 改完配置后写入新的时间戳，VPN 扩展轮询到后调 reloadConfig() */
+  reloadAt: number;
 }
 
 /** vpn-status.json（docs/technical-plan.md 5.2） */
