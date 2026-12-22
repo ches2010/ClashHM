@@ -1,0 +1,18 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Forbidden files check
+        run: bash scripts/check-secrets.sh
+      - name: Docs check
+        run: |
+          ls docs
+          test -f README.md

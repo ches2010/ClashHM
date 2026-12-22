@@ -1,0 +1,12 @@
+{
+  "mihomo": {
+    "repo": "TBD",
+    "commit": "TBD",
+    "tags": ["with_gvisor", "with_quic", "with_dhcp", "with_wireguard", "with_utls", "with_ech"],
+    "note": "内核源码来源待确认（见 docs/technical-plan.md 附录 C.6）"
+  },
+  "gvisor": {
+    "repo": "https://github.com/google/gvisor",
+    "commit": "TBD"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "ClashHM entry module" },
+    { "name": "EntryAbility_desc", "value": "ClashHM" },
+    { "name": "EntryAbility_label", "value": "ClashHM" },
+    { "name": "vpn_ability_desc", "value": "ClashHM VPN extension" },
+    { "name": "vpn_permission_reason", "value": "用于建立系统 VPN 隧道以代理网络流量" }
+  ]
+}
