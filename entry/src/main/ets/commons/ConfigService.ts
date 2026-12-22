@@ -4,9 +4,8 @@ import { ProfileStore } from './ProfileStore';
 
 /**
  * 运行时配置（M3 精简版）。
- * - 有 active 订阅：runtime.yaml = 订阅 YAML 原文（controller/secret/tun 由 native/bridge 覆盖）
+ * - 有 active 订阅：runtime.yaml = 订阅 YAML 原文（会先做兼容性修正），controller/secret/tun 由 native/bridge 覆盖
  * - 没有订阅：写一份最小可用配置（mixed-port + rule + DNS + MATCH,DIRECT）
- * 后续再做：内核校验 → 原子替换 → 失败回滚（M3.5）
  */
 const MINIMAL_RUNTIME_YAML: string = `mixed-port: 7890
 allow-lan: false
@@ -57,55 +56,10 @@ export class ConfigService {
       yaml = MINIMAL_RUNTIME_YAML;
       DiagLog.info('CFG', 'using minimal runtime.yaml');
     } else {
-      const normalized: string = ConfigService.normalizeHysteriaBandwidth(yaml);
-      if (normalized !== yaml) {
-        yaml = normalized;
-      }
+      yaml = ConfigService.normalizeProfile(yaml);
       DiagLog.info('CFG', 'runtime.yaml from active profile, bytes=' + yaml.length);
     }
-    const path: string = ConfigService.writeRuntime(filesDir, yaml);
-    return path;
-  }
-
-  private static indentOf(line: string): string {
-    let i: number = 0;
-    while (i < line.length && line.charAt(i) === ' ') {
-      i++;
-    }
-    return line.substring(0, i);
-  }
-
-  /**
-   * 兼容性修正：部分订阅的 hysteria 节点用 up-mbps / down-mbps，
-   * 而 mihomo 只认 up / down（字符串，如 "11 Mbps"）→ 解析会报 "has unset fields: down, up"。
-   * 这里把这两种行改写成 up: "N Mbps" / down: "N Mbps"。
-   */
-  private static normalizeHysteriaBandwidth(yaml: string): string {
-    const lines: string[] = yaml.split('\n');
-    const out: string[] = [];
-    let changed: number = 0;
-    for (const line of lines) {
-      const trimmed: string = line.trim();
-      let replaced: string = line;
-      if (trimmed.indexOf('up-mbps:') === 0) {
-        const val: string = trimmed.substring('up-mbps:'.length).trim();
-        if (val.length > 0) {
-          replaced = ConfigService.indentOf(line) + 'up: "' + val + ' Mbps"';
-          changed = changed + 1;
-        }
-      } else if (trimmed.indexOf('down-mbps:') === 0) {
-        const val: string = trimmed.substring('down-mbps:'.length).trim();
-        if (val.length > 0) {
-          replaced = ConfigService.indentOf(line) + 'down: "' + val + ' Mbps"';
-          changed = changed + 1;
-        }
-      }
-      out.push(replaced);
-    }
-    if (changed > 0) {
-      DiagLog.info('CFG', 'normalized hysteria bandwidth lines: ' + changed);
-    }
-    return out.join('\n');
+    return ConfigService.writeRuntime(filesDir, yaml);
   }
 
   /** 确保 runtime.yaml 存在；否则重建 */
@@ -121,5 +75,158 @@ export class ConfigService {
       return path;
     }
     return ConfigService.rebuildRuntime(filesDir);
+  }
+
+  private static indentOf(line: string): string {
+    let i: number = 0;
+    while (i < line.length && line.charAt(i) === ' ') {
+      i++;
+    }
+    return line.substring(0, i);
+  }
+
+  private static unquote(text: string): string {
+    let out: string = '';
+    for (let i: number = 0; i < text.length; i++) {
+      const c: string = text.charAt(i);
+      if (c !== '"' && c !== "'") {
+        out = out + c;
+      }
+    }
+    return out.trim();
+  }
+
+  private static isBase64(text: string): boolean {
+    if (text.length === 0 || text.length % 4 !== 0) {
+      return false;
+    }
+    for (let i: number = 0; i < text.length; i++) {
+      const c: string = text.charAt(i);
+      const code: number = text.charCodeAt(i);
+      const isAlnum: boolean = (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+      const isSym: boolean = c === '+' || c === '/' || c === '=';
+      if (!isAlnum && !isSym) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static stripDash(trimmed: string): string {
+    if (trimmed.indexOf('- ') === 0) {
+      return trimmed.substring(2).trim();
+    }
+    return trimmed;
+  }
+
+  /**
+   * 兼容性修正（逐行，只处理 proxies: 段里 type: hysteria 的节点）：
+   * 1) up-mbps / down-mbps → up / down + " Mbps"（mihomo 的 HysteriaOption 只认 up/down，且必填）
+   * 2) 明文 auth（非 base64）→ auth-str（mihomo 对 auth 强制 base64 解码，否则报 illegal base64）
+   * 3) auth_str（下划线）→ auth-str；若已有 auth-str 则删除重复行
+   */
+  private static normalizeProfile(yaml: string): string {
+    const lines: string[] = yaml.split('\n');
+    let start: number = -1;
+    for (let i: number = 0; i < lines.length; i++) {
+      if (lines[i].trim() === 'proxies:') {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) {
+      return yaml;
+    }
+
+    let end: number = lines.length;
+    for (let i: number = start + 1; i < lines.length; i++) {
+      const ln: string = lines[i];
+      if (ln.length === 0) {
+        continue;
+      }
+      if (ln.charAt(0) !== ' ' && ln.charAt(0) !== '-') {
+        end = i;
+        break;
+      }
+    }
+
+    const out: string[] = [];
+    for (let i: number = 0; i <= start; i++) {
+      out.push(lines[i]);
+    }
+
+    let changed: number = 0;
+    let i: number = start + 1;
+    while (i < end) {
+      let j: number = i + 1;
+      while (j < end) {
+        const ln: string = lines[j];
+        if (ln.length > 1 && ln.charAt(0) === '-' && ln.charAt(1) === ' ') {
+          break;
+        }
+        j++;
+      }
+      // 先判断块类型与是否已有 auth-str
+      let blockType: string = '';
+      let hasAuthStr: boolean = false;
+      for (let k: number = i; k < j; k++) {
+        const stripped: string = ConfigService.stripDash(lines[k].trim());
+        if (stripped.indexOf('type:') === 0) {
+          blockType = ConfigService.unquote(stripped.substring(5));
+        } else if (stripped.indexOf('auth-str:') === 0) {
+          hasAuthStr = true;
+        }
+      }
+      for (let k: number = i; k < j; k++) {
+        let line: string = lines[k];
+        if (blockType === 'hysteria') {
+          const trimmed: string = line.trim();
+          const stripped: string = ConfigService.stripDash(trimmed);
+          const indent: string = lines[k].charAt(0) === '-' ? '' : ConfigService.indentOf(line);
+          if (trimmed.charAt(0) !== '-' && stripped.indexOf('up-mbps:') === 0) {
+            const val: string = ConfigService.unquote(stripped.substring('up-mbps:'.length));
+            if (val.length > 0) {
+              line = indent + 'up: "' + val + ' Mbps"';
+              changed = changed + 1;
+            }
+          } else if (trimmed.charAt(0) !== '-' && stripped.indexOf('down-mbps:') === 0) {
+            const val: string = ConfigService.unquote(stripped.substring('down-mbps:'.length));
+            if (val.length > 0) {
+              line = indent + 'down: "' + val + ' Mbps"';
+              changed = changed + 1;
+            }
+          } else if (trimmed.charAt(0) !== '-' && stripped.indexOf('auth:') === 0) {
+            const rawVal: string = stripped.substring('auth:'.length).trim();
+            if (!ConfigService.isBase64(ConfigService.unquote(rawVal))) {
+              if (hasAuthStr) {
+                line = '';  // 已有 auth-str，丢弃无效的明文 auth
+              } else {
+                line = indent + 'auth-str: ' + rawVal;
+              }
+              changed = changed + 1;
+            }
+          } else if (trimmed.charAt(0) !== '-' && stripped.indexOf('auth_str:') === 0) {
+            if (hasAuthStr) {
+              line = '';
+            } else {
+              line = indent + 'auth-str: ' + stripped.substring('auth_str:'.length).trim();
+            }
+            changed = changed + 1;
+          }
+        }
+        if (line.length > 0 || lines[k].trim().length === 0) {
+          out.push(line);
+        }
+      }
+      i = j;
+    }
+
+    for (let k: number = end; k < lines.length; k++) {
+      out.push(lines[k]);
+    }
+    if (changed > 0) {
+      DiagLog.info('CFG', 'normalized profile lines: ' + changed);
+    }
+    return out.join('\n');
   }
 }
