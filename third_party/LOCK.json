@@ -1,14 +1,21 @@
 {
   "mihomo": {
     "module": "github.com/metacubex/mihomo",
-    "version": "v1.7.0",
+    "version": "v1.19.35",
     "submodule": {
       "repo": "https://github.com/MetaCubeX/mihomo",
       "branch": "Alpha",
       "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0"
     },
-    "tags": ["with_gvisor", "with_quic", "with_dhcp", "with_wireguard", "with_utls", "with_ech"],
-    "note": "版本取自 ClashMetaForAndroid v1.7.0 的 replace 目标；commit 取自其子模块指针。2026-12-21 查询时 MetaCubeX/mihomo 的 GitHub 页面内容异常，clone 后请核对 tag 与 commit 是否匹配。"
+    "tags": [
+      "with_gvisor",
+      "with_quic",
+      "with_dhcp",
+      "with_wireguard",
+      "with_utls",
+      "with_ech"
+    ],
+    "note": "版本取 Go module proxy（goproxy.cn）最新 v1.19.35；CMFA go.mod 里的 v1.7.0 是配合 replace 的占位值，不能用。"
   },
   "gvisor": {
     "repo": "https://github.com/google/gvisor",
