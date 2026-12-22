@@ -3,11 +3,6 @@ import { Want } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { SessionStore, VpnStatus } from '../commons/SessionStore';
 
-interface CardData {
-  statusText: string;
-  hintText: string;
-}
-
 /** 2×2 桌面卡片：显示连接状态，点击拉起应用 */
 export default class EntryFormAbility extends FormExtensionAbility {
   private formsFile(): string {
@@ -48,7 +43,9 @@ export default class EntryFormAbility extends FormExtensionAbility {
         state = '连接失败';
       }
     }
-    const data: CardData = { statusText: state, hintText: '点击打开 ClashHM' };
+    const data: Record<string, string> = {};
+    data['statusText'] = state;
+    data['hintText'] = '点击打开 ClashHM';
     return data;
   }
 
