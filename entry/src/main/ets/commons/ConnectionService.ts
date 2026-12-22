@@ -1,3 +1,23 @@
+import { common, Want } from '@kit.AbilityKit';
+import { vpnExtension } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { util } from '@kit.ArkTS';
+import { SessionStore, VpnCommand, VpnStatus } from './SessionStore';
+import { VpnAuthorization } from './VpnAuthorization';
+import { BackgroundKeepAlive } from './BackgroundKeepAlive';
+
+const DOMAIN: number = 0xF1C2;
+const TAG: string = 'ClashHM-Conn';
+
+export const BUNDLE_NAME: string = 'com.ches2010.clashhm';
+export const ENTRY_ABILITY: string = 'EntryAbility';
+export const VPN_ABILITY: string = 'ClashVpnAbility';
+
+const POLL_INTERVAL_MS: number = 300;
+const START_TIMEOUT_MS: number = 20000;
+const STOP_TIMEOUT_MS: number = 8000;
+
 export enum ConnectionState {
   IDLE = 'IDLE',
   CONNECTING = 'CONNECTING',
@@ -5,25 +25,200 @@ export enum ConnectionState {
   FAILED = 'FAILED'
 }
 
+export interface ConnectionSnapshot {
+  state: ConnectionState;
+  error: string;
+  sessionId: string;
+}
+
 /**
- * 连接状态机（M0 占位）。
- * 真实实现在 M2：申请 VPN 权限 → 写 vpn-command.json → 拉起 ClashVpnAbility → 轮询 vpn-status.json。
- * 详见 docs/technical-plan.md 3.5。
+ * 连接状态机（M2）。
+ * 流程：写 vpn-command.json → 申请长时任务 → 拉起 VPN 扩展 → 轮询 vpn-status.json。
+ * 断开：写 action=stop → stopVpnExtensionAbility → 停长时任务。
  */
 export class ConnectionService {
   private static state: ConnectionState = ConnectionState.IDLE;
+  private static error: string = '';
+  private static sessionId: string = '';
+  private static context: common.UIAbilityContext | null = null;
+  private static listeners: Array<(snapshot: ConnectionSnapshot) => void> = [];
+
+  static init(context: common.UIAbilityContext): void {
+    ConnectionService.context = context;
+  }
 
   static getState(): ConnectionState {
     return ConnectionService.state;
   }
 
-  static beginConnect(): ConnectionState {
-    ConnectionService.state = ConnectionState.CONNECTING;
-    return ConnectionService.state;
+  static snapshot(): ConnectionSnapshot {
+    return { state: ConnectionService.state, error: ConnectionService.error, sessionId: ConnectionService.sessionId };
   }
 
-  static disconnect(): ConnectionState {
-    ConnectionService.state = ConnectionState.IDLE;
-    return ConnectionService.state;
+  static onChange(listener: (snapshot: ConnectionSnapshot) => void): void {
+    ConnectionService.listeners.push(listener);
+  }
+
+  private static setState(state: ConnectionState, error: string): void {
+    ConnectionService.state = state;
+    ConnectionService.error = error;
+    const snap: ConnectionSnapshot = ConnectionService.snapshot();
+    ConnectionService.listeners.forEach((fn: (snapshot: ConnectionSnapshot) => void): void => {
+      fn(snap);
+    });
+  }
+
+  private static vpnWant(): Want {
+    return { bundleName: BUNDLE_NAME, abilityName: VPN_ABILITY };
+  }
+
+  private static sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void): void => {
+      setTimeout((): void => {
+        resolve();
+      }, ms);
+    });
+  }
+
+  private static describe(err: BusinessError | Error | Object): string {
+    const e: BusinessError = err as BusinessError;
+    if (e && e.message) {
+      return e.message;
+    }
+    return String(err);
+  }
+
+  static async connect(): Promise<boolean> {
+    if (ConnectionService.state === ConnectionState.CONNECTING || ConnectionService.state === ConnectionState.CONNECTED) {
+      return false;
+    }
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx === null) {
+      ConnectionService.setState(ConnectionState.FAILED, '上下文未初始化');
+      return false;
+    }
+
+    const filesDir: string = ctx.filesDir;
+    const sessionId: string = util.generateRandomUUID(true);
+    const secret: string = util.generateRandomUUID(true) + util.generateRandomUUID(true);
+    ConnectionService.sessionId = sessionId;
+    ConnectionService.setState(ConnectionState.CONNECTING, '');
+
+    const command: VpnCommand = {
+      version: 1,
+      sessionId: sessionId,
+      action: 'start',
+      requestedAt: Date.now(),
+      stack: 'system',
+      mtu: 1400,
+      ipv6: true,
+      controllerPort: 9090,
+      secret: secret,
+      configPath: `${filesDir}/config/runtime.yaml`,
+      inet4Address: '172.19.0.1/30',
+      inet6Address: 'fdfe:dcba:9876::1/126',
+      dnsHijack: '172.19.0.2:53'
+    };
+
+    let denied: boolean = false;
+    let timedOut: boolean = false;
+
+    try {
+      SessionStore.writeCommand(filesDir, command);
+
+      VpnAuthorization.subscribe((authorized: boolean): void => {
+        denied = !authorized;
+      });
+
+      try {
+        await BackgroundKeepAlive.start(ctx, BUNDLE_NAME, ENTRY_ABILITY);
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'keepalive start failed: %{public}s', ConnectionService.describe(err as BusinessError));
+      }
+
+      try {
+        await vpnExtension.startVpnExtensionAbility(ConnectionService.vpnWant());
+      } catch (err) {
+        throw new Error('拉起 VPN 扩展失败：' + ConnectionService.describe(err as BusinessError));
+      }
+
+      const startedAt: number = Date.now();
+      while (Date.now() - startedAt < START_TIMEOUT_MS) {
+        if (denied) {
+          throw new Error('未授权 VPN，请允许系统授权后重试');
+        }
+        await ConnectionService.sleep(POLL_INTERVAL_MS);
+        const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
+        if (status !== undefined && status.sessionId === sessionId) {
+          if (status.state === 'running') {
+            ConnectionService.setState(ConnectionState.CONNECTED, '');
+            return true;
+          }
+          if (status.state === 'error') {
+            throw new Error(status.error.length > 0 ? status.error : 'VPN 启动失败');
+          }
+        }
+      }
+      timedOut = true;
+      throw new Error('VPN 启动超时，请检查 vpn-status.json 或系统授权弹窗');
+    } catch (err) {
+      const message: string = ConnectionService.describe(err as BusinessError);
+      hilog.error(DOMAIN, TAG, 'connect failed: %{public}s', message);
+      // 清理：通知扩展停止并停掉长时任务
+      try {
+        const stopCommand: VpnCommand = command;
+        stopCommand.action = 'stop';
+        SessionStore.writeCommand(filesDir, stopCommand);
+      } catch (_e) {
+      }
+      if (timedOut) {
+        try {
+          await vpnExtension.stopVpnExtensionAbility(ConnectionService.vpnWant());
+        } catch (_e) {
+        }
+      }
+      try {
+        await BackgroundKeepAlive.stop(ctx);
+      } catch (_e) {
+      }
+      ConnectionService.setState(ConnectionState.FAILED, message);
+      return false;
+    } finally {
+      VpnAuthorization.unsubscribe();
+    }
+  }
+
+  static async disconnect(): Promise<void> {
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx === null) {
+      ConnectionService.setState(ConnectionState.IDLE, '');
+      return;
+    }
+    const filesDir: string = ctx.filesDir;
+    try {
+      const current: VpnCommand | undefined = SessionStore.readCommand(filesDir);
+      if (current !== undefined && current.sessionId.length > 0) {
+        current.action = 'stop';
+        current.requestedAt = Date.now();
+        SessionStore.writeCommand(filesDir, current);
+      }
+      try {
+        await vpnExtension.stopVpnExtensionAbility(ConnectionService.vpnWant());
+      } catch (_e) {
+      }
+
+      const startedAt: number = Date.now();
+      while (Date.now() - startedAt < STOP_TIMEOUT_MS) {
+        await ConnectionService.sleep(POLL_INTERVAL_MS);
+        const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
+        if (status !== undefined && (status.state === 'stopped' || status.state === 'error')) {
+          break;
+        }
+      }
+      await BackgroundKeepAlive.stop(ctx);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'disconnect issue: %{public}s', ConnectionService.describe(err as BusinessError));
+    }
+    ConnectionService.setState(ConnectionState.IDLE, '');
   }
 }

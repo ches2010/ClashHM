@@ -1,20 +1,214 @@
-import { VpnExtensionAbility } from '@kit.NetworkKit';
+import { VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { SessionStore, VpnCommand, VpnState, VpnStatus } from '../commons/SessionStore';
+import { CoreBridge, CoreCode } from '../commons/CoreBridge';
 
-const TAG = 'ClashHM-Vpn';
+const DOMAIN: number = 0xF1C4;
+const TAG: string = 'ClashHM-Vpn';
+const COMMAND_POLL_MS: number = 1000;
 
 /**
- * VPN 扩展（M0 占位）。
- * M2 要做的事：读取 vpn-command.json → 创建 TUN（builder 设置地址/路由/MTU）→
- *              调 CoreBridge.startVpn(session, fd) → 申请长时任务 → 写 vpn-status.json。
- * 详见 docs/technical-plan.md 3.5.1 / 4.2 / 4.3
+ * VPN 扩展进程（M2）。
+ * onCreate：读 vpn-command.json → 建 TUN（vpnExtension.createVpnConnection）→
+ *           调 CoreBridge.startVpn(session, fd) → 写 vpn-status.json。
+ * 轮询 vpn-command.json，发现 action != start 或 sessionId 变了就停。
  */
 export default class ClashVpnAbility extends VpnExtensionAbility {
-  onConnect(): void {
-    hilog.info(0x0000, TAG, 'onConnect: TODO(M2) create TUN and start core');
+  private connection?: vpnExtension.VpnConnection;
+  private connectionCreated: boolean = false;
+  private sessionId: string = '';
+  private commandTimer: number = -1;
+  private cleaned: boolean = false;
+  private stopping?: Promise<void>;
+
+  onCreate(): void {
+    const command: VpnCommand | undefined = SessionStore.readCommand(this.context.filesDir);
+    if (command === undefined || command.sessionId.length === 0) {
+      hilog.error(DOMAIN, TAG, 'missing vpn-command.json, refuse to start');
+      return;
+    }
+    this.sessionId = command.sessionId;
+    if (command.action !== 'start') {
+      this.publish('stopped', '', 'stopped');
+      return;
+    }
+    this.publish('starting', '', 'init');
+    this.commandTimer = setInterval((): void => {
+      this.pollCommand();
+    }, COMMAND_POLL_MS);
+    this.start(command);
+  }
+
+  private async start(command: VpnCommand): Promise<void> {
+    try {
+      this.publish('starting', '', 'tun');
+      const conn: vpnExtension.VpnConnection = vpnExtension.createVpnConnection(this.context);
+      this.connection = conn;
+
+      const config: vpnExtension.VpnConfig = this.buildVpnConfig(command);
+      const fd: number = await this.createTunWithRetry(conn, config);
+      this.connectionCreated = true;
+
+      this.publish('starting', '', 'core');
+      const code: number = CoreBridge.startVpn(command, fd);
+      if (code !== CoreCode.OK) {
+        throw new Error('内核启动失败，返回码 ' + code);
+      }
+      this.publish('running', '', 'running');
+      hilog.info(DOMAIN, TAG, 'vpn running, session=%{public}s', this.sessionId);
+    } catch (err) {
+      const message: string = ClashVpnAbility.describe(err);
+      hilog.error(DOMAIN, TAG, 'start failed: %{public}s', message);
+      await this.releaseResources();
+      this.publish('error', message, 'error');
+      this.clearTimer();
+    }
+  }
+
+  private buildVpnConfig(command: VpnCommand): vpnExtension.VpnConfig {
+    const link4: vpnExtension.LinkAddress = {
+      address: { address: '172.19.0.1', family: 1 },
+      prefixLength: 30
+    };
+    const link6: vpnExtension.LinkAddress = {
+      address: { address: 'fdfe:dcba:9876::1', family: 2 },
+      prefixLength: 126
+    };
+    const route4: vpnExtension.RouteInfo = {
+      interface: 'vpn-tun',
+      destination: { address: { address: '0.0.0.0', family: 1 }, prefixLength: 0 },
+      gateway: { address: '172.19.0.1', family: 1 },
+      hasGateway: false,
+      isDefaultRoute: true
+    };
+    const route6: vpnExtension.RouteInfo = {
+      interface: 'vpn-tun',
+      destination: { address: { address: '::', family: 2 }, prefixLength: 0 },
+      gateway: { address: 'fdfe:dcba:9876::1', family: 2 },
+      hasGateway: false,
+      isDefaultRoute: true
+    };
+    const config: vpnExtension.VpnConfig = {
+      addresses: [link4, link6],
+      routes: [route4, route6],
+      dnsAddresses: ['172.19.0.2'],
+      mtu: command.mtu,
+      isIPv4Accepted: true,
+      isIPv6Accepted: command.ipv6
+    };
+    return config;
+  }
+
+  /** 2203002 = 系统已有 VPN 连接 / 旧接口未释放，稍等重试 */
+  private async createTunWithRetry(conn: vpnExtension.VpnConnection,
+    config: vpnExtension.VpnConfig): Promise<number> {
+    const delays: number[] = [350, 700];
+    for (let attempt: number = 0; ; attempt++) {
+      try {
+        const fd: number = await conn.create(config);
+        return fd;
+      } catch (err) {
+        const vpnError: BusinessError = err as BusinessError;
+        if (vpnError.code === 2203002 && attempt < delays.length) {
+          const wait: number = delays[attempt];
+          await new Promise<void>((resolve: () => void): void => {
+            setTimeout((): void => {
+              resolve();
+            }, wait);
+          });
+          continue;
+        }
+        if (vpnError.code === 2203002) {
+          throw new Error('系统已有 VPN 连接，请先断开其他 VPN 后重试（2203002）');
+        }
+        throw err instanceof Error ? err : new Error(vpnError.message ?? String(err));
+      }
+    }
+  }
+
+  private pollCommand(): void {
+    const command: VpnCommand | undefined = SessionStore.readCommand(this.context.filesDir);
+    if (command === undefined || command.sessionId !== this.sessionId || command.action !== 'start') {
+      this.requestStop();
+    }
+  }
+
+  private requestStop(): void {
+    if (this.stopping !== undefined) {
+      return;
+    }
+    this.publish('stopping', '', 'stopping');
+    this.stopping = this.finishStop();
+  }
+
+  private async finishStop(): Promise<void> {
+    try {
+      await this.releaseResources();
+      this.publish('stopped', '', 'stopped');
+    } catch (err) {
+      this.publish('error', ClashVpnAbility.describe(err), 'stopped');
+    } finally {
+      this.clearTimer();
+    }
+  }
+
+  private async releaseResources(): Promise<void> {
+    if (this.cleaned) {
+      return;
+    }
+    this.cleaned = true;
+    try {
+      const code: number = CoreBridge.stopVpn();
+      if (code !== CoreCode.OK && code !== CoreCode.NOT_RUNNING) {
+        hilog.warn(DOMAIN, TAG, 'core stop returned %{public}d', code);
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'core stop failed: %{public}s', ClashVpnAbility.describe(err));
+    }
+    if (this.connectionCreated && this.connection !== undefined) {
+      try {
+        await this.connection.destroy();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'vpn destroy failed: %{public}s', ClashVpnAbility.describe(err));
+      }
+      this.connectionCreated = false;
+    }
+    this.connection = undefined;
+  }
+
+  private publish(state: VpnState, error: string, stage: string): void {
+    const status: VpnStatus = {
+      sessionId: this.sessionId,
+      state: state,
+      stage: stage,
+      error: error,
+      updatedAt: Date.now()
+    };
+    try {
+      SessionStore.writeStatus(this.context.filesDir, status);
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'write status failed: %{public}s', ClashVpnAbility.describe(err));
+    }
+  }
+
+  private clearTimer(): void {
+    if (this.commandTimer >= 0) {
+      clearInterval(this.commandTimer);
+      this.commandTimer = -1;
+    }
   }
 
   onDestroy(): void {
-    hilog.info(0x0000, TAG, 'onDestroy: TODO(M2) stop core and cleanup');
+    hilog.info(DOMAIN, TAG, 'destroyed, cleaning up');
+    this.requestStop();
+  }
+
+  private static describe(err: Object): string {
+    const e: BusinessError = err as BusinessError;
+    if (e && e.message) {
+      return e.message;
+    }
+    return String(err);
   }
 }
