@@ -30,22 +30,80 @@ export class ConfigService {
     return `${ConfigService.runtimeDir(filesDir)}/runtime.yaml`;
   }
 
+  static stagingPath(filesDir: string): string {
+    return `${ConfigService.runtimeDir(filesDir)}/runtime.yaml.staging`;
+  }
+
+  static bakPath(filesDir: string): string {
+    return `${ConfigService.runtimeDir(filesDir)}/runtime.yaml.bak`;
+  }
+
+  private static exists(path: string): boolean {
+    try {
+      return fs.accessSync(path);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  private static copyText(src: string, dst: string): void {
+    const text: string = fs.readTextSync(src);
+    const f: fs.File = fs.openSync(dst, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    try {
+      fs.writeSync(f.fd, text);
+    } finally {
+      fs.closeSync(f);
+    }
+  }
+
+  /** 写入流程：staging → 旧文件备份 .bak → rename 原子替换 */
   private static writeRuntime(filesDir: string, yaml: string): string {
     const dir: string = ConfigService.runtimeDir(filesDir);
     const path: string = ConfigService.runtimePath(filesDir);
+    const staging: string = ConfigService.stagingPath(filesDir);
+    const bak: string = ConfigService.bakPath(filesDir);
     try {
       if (!fs.accessSync(dir)) {
         fs.mkdirSync(dir);
       }
     } catch (_e) {
     }
-    const f: fs.File = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+    const f: fs.File = fs.openSync(staging, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
       fs.writeSync(f.fd, yaml);
     } finally {
       fs.closeSync(f);
     }
+    if (ConfigService.exists(path)) {
+      try {
+        ConfigService.copyText(path, bak);
+      } catch (_e) {
+      }
+    }
+    fs.renameSync(staging, path);
     return path;
+  }
+
+  /** 用 .bak 覆盖当前 runtime.yaml（校验/应用失败时回滚）；返回是否回滚成功 */
+  static rollbackRuntime(filesDir: string): boolean {
+    const path: string = ConfigService.runtimePath(filesDir);
+    const bak: string = ConfigService.bakPath(filesDir);
+    if (!ConfigService.exists(bak)) {
+      return false;
+    }
+    try {
+      if (ConfigService.exists(path)) {
+        try {
+          ConfigService.copyText(path, path + '.bad');
+        } catch (_e) {
+        }
+      }
+      ConfigService.copyText(bak, path);
+      DiagLog.warn('CFG', 'runtime.yaml rolled back from .bak');
+      return true;
+    } catch (_e) {
+      return false;
+    }
   }
 
   /** 用当前 active 订阅（或最小配置）重建 runtime.yaml */

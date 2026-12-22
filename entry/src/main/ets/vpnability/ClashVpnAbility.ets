@@ -4,10 +4,16 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SessionStore, VpnCommand, VpnState, VpnStatus } from '../commons/SessionStore';
 import { CoreBridge, CoreCode } from '../commons/CoreBridge';
 import { DiagLog } from '../commons/DiagLog';
+import { ConfigService } from '../commons/ConfigService';
 
 const DOMAIN: number = 0xF1C4;
 const TAG: string = 'ClashHM-Vpn';
 const COMMAND_POLL_MS: number = 1000;
+
+interface ValidateResult {
+  ok: boolean;
+  message?: string;
+}
 
 /**
  * VPN 扩展进程（M2）。
@@ -64,7 +70,20 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       DiagLog.info('VPN', 'TUN created fd=' + fd + ' mtu=' + command.mtu);
 
       this.publish('starting', '', 'core');
-      const code: number = CoreBridge.startVpn(command, fd);
+      let code: number = CoreBridge.startVpn(command, fd);
+      if (code !== CoreCode.OK) {
+        let firstDetail: string = '';
+        try {
+          firstDetail = CoreBridge.lastError();
+        } catch (_e) {
+          firstDetail = '';
+        }
+        DiagLog.error('VPN', 'start failed code=' + code + ' ' + firstDetail);
+        if (ConfigService.rollbackRuntime(this.context.filesDir)) {
+          DiagLog.warn('VPN', 'retry after rollback');
+          code = CoreBridge.startVpn(command, fd);
+        }
+      }
       if (code !== CoreCode.OK) {
         let detail: string = '';
         try {
@@ -157,18 +176,39 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
     }
     if (command.reloadAt > this.lastReloadAt) {
       this.lastReloadAt = command.reloadAt;
-      const code: number = CoreBridge.reloadConfig();
-      DiagLog.info('VPN', 'reloadConfig code=' + code);
-      if (code !== CoreCode.OK) {
-        let detail: string = '';
-        try {
-          detail = CoreBridge.lastError();
-        } catch (_e) {
-          detail = '';
+      let valid: boolean = true;
+      let msg: string = '';
+      try {
+        const res: string = CoreBridge.validateConfig(command.configPath);
+        const parsed: ValidateResult = JSON.parse(res) as ValidateResult;
+        valid = parsed.ok;
+        msg = parsed.message ?? '';
+      } catch (_e) {
+        valid = false;
+        msg = 'validate exception';
+      }
+      DiagLog.info('VPN', 'validateConfig ok=' + valid + (valid ? '' : ' msg=' + msg));
+      if (valid) {
+        const code: number = CoreBridge.reloadConfig();
+        if (code === CoreCode.OK) {
+          DiagLog.info('VPN', 'config reloaded');
+        } else {
+          let detail: string = '';
+          try {
+            detail = CoreBridge.lastError();
+          } catch (_e) {
+            detail = '';
+          }
+          DiagLog.error('VPN', 'reloadConfig failed: ' + detail);
+          if (ConfigService.rollbackRuntime(this.context.filesDir)) {
+            const c2: number = CoreBridge.reloadConfig();
+            DiagLog.warn('VPN', 'reload retried after rollback code=' + c2);
+          }
         }
-        DiagLog.error('VPN', 'reloadConfig failed: ' + detail);
       } else {
-        DiagLog.info('VPN', 'config reloaded');
+        DiagLog.error('VPN', 'config invalid, keep old: ' + msg);
+        ConfigService.rollbackRuntime(this.context.filesDir);
+        this.publish('running', 'config invalid: ' + msg, 'reload-failed');
       }
     }
     if (command.modeAt > this.lastModeAt) {

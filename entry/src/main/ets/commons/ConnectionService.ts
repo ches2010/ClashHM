@@ -107,6 +107,7 @@ export class ConnectionService {
     }
 
     const filesDir: string = ctx.filesDir;
+    const t0: number = Date.now();
     const sessionId: string = util.generateRandomUUID(true);
     const secret: string = util.generateRandomUUID(true) + util.generateRandomUUID(true);
     ConnectionService.sessionId = sessionId;
@@ -162,7 +163,7 @@ export class ConnectionService {
 
       try {
         await vpnExtension.startVpnExtensionAbility(ConnectionService.vpnWant());
-        DiagLog.info('CONN', 'startVpnExtensionAbility returned');
+        DiagLog.info('CONN', 'startVpnExtensionAbility returned, timing=' + (Date.now() - t0) + 'ms');
       } catch (err) {
         throw new Error('拉起 VPN 扩展失败：' + ConnectionService.describe(err as BusinessError));
       }
@@ -176,7 +177,7 @@ export class ConnectionService {
         const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
         if (status !== undefined && status.sessionId === sessionId) {
           if (status.state === 'running') {
-            DiagLog.info('CONN', 'status running -> CONNECTED');
+            DiagLog.info('CONN', 'status running -> CONNECTED, total=' + (Date.now() - t0) + 'ms');
             ConnectionService.setState(ConnectionState.CONNECTED, '');
             return true;
           }
