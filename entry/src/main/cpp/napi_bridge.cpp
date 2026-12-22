@@ -4,10 +4,10 @@
 
 // Go c-shared（entry/libs/arm64-v8a/libclash.so）导出的符号
 extern "C" {
-int ClashStartVpn(char *sessionJson, int fd);
+int ClashStartVpn(const char *sessionJson, int fd);
 int ClashStopVpn(void);
 int ClashReloadConfig(void);
-char *ClashValidateConfig(char *yamlPath);
+char *ClashValidateConfig(const char *yamlPath);
 char *ClashCoreVersion(void);
 void ClashFreeString(char *p);
 }
@@ -21,7 +21,7 @@ std::string ReadString(napi_env env, napi_value value) {
     }
     std::string buf(len, '\0');
     size_t copied = 0;
-    napi_get_value_string_utf8(env, value, buf.data(), len + 1, &copied);
+    napi_get_value_string_utf8(env, value, &buf[0], len + 1, &copied);
     buf.resize(copied);
     return buf;
 }
