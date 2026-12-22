@@ -1,12 +1,17 @@
 {
   "mihomo": {
-    "repo": "TBD",
-    "commit": "TBD",
+    "module": "github.com/metacubex/mihomo",
+    "version": "v1.7.0",
+    "submodule": {
+      "repo": "https://github.com/MetaCubeX/mihomo",
+      "branch": "Alpha",
+      "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0"
+    },
     "tags": ["with_gvisor", "with_quic", "with_dhcp", "with_wireguard", "with_utls", "with_ech"],
-    "note": "内核源码来源待确认（见 docs/technical-plan.md 附录 C.6）"
+    "note": "版本取自 ClashMetaForAndroid v1.7.0 的 replace 目标；commit 取自其子模块指针。2026-12-21 查询时 MetaCubeX/mihomo 的 GitHub 页面内容异常，clone 后请核对 tag 与 commit 是否匹配。"
   },
   "gvisor": {
     "repo": "https://github.com/google/gvisor",
-    "commit": "TBD"
+    "note": "由 mihomo 的 with_gvisor 构建标签间接引入，无需单独固定；如需独立校验请补 commit"
   }
 }

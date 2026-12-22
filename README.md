@@ -51,7 +51,7 @@ docs/                     方案、调研、架构契约
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | M0 | 工程骨架、文档、CI 占位 | 进行中 |
-| M1 | 内核构建（libclash.so）+ N-API 桥 | 待开始 |
+| M1 | 内核构建（libclash.so）+ N-API 桥 | 代码已入库（待本机编译验证） |
 | M2 | VpnExtensionAbility、TUN、连接状态机 | 待开始 |
 | M3 | 订阅、配置原子替换、测速、代理模式 | 待开始 |
 | M4 | 三级保活、卡片、实况窗、多端布局 | 待开始 |
@@ -76,7 +76,7 @@ bash scripts/build-core.sh
 bash scripts/build-hap.sh debug
 ```
 
-当前为 M0，上述步骤仅占位，请在 DevEco Studio 中打开工程后按 `docs/technical-plan.md` 第 6 章推进。
+当前为 M1：先跑 `scripts/build-core.sh` 产出 `libclash.so`，再由 hvigor 编译 HAP。
 
 ## 文档
 

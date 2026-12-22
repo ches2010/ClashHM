@@ -1,19 +1,32 @@
-/**
- * 内核桥（M0 占位）。
- * 约定：UI 进程不直接 dlopen 内核库；桥只暴露会话命令。
- * 真实实现：entry/src/main/cpp/napi_bridge.cpp  + libs/arm64-v8a/libclash.so
- * 接口见 docs/technical-plan.md 4.1 / 5.4
- */
+import nativeCore from 'libclashhm_napi.so';
+
+/** 与 docs/technical-plan.md 5.1 的 vpn-command.json 对应 */
 export interface SessionParams {
+  version: number;
+  action: 'start' | 'stop';
   stack: 'system' | 'gvisor' | 'mixed';
   mtu: number;
   ipv6: boolean;
   controllerPort: number;
   secret: string;
   configPath: string;
+  inet4Address: string;
+  inet6Address: string;
+  dnsHijack: string;
 }
 
-export interface CoreBridge {
+/** 与 native/bridge/main.go 的返回码对应 */
+export enum CoreCode {
+  OK = 0,
+  INVALID_ARG = 1,
+  SESSION_INVALID = 2,
+  CONFIG_FAILED = 3,
+  TUN_FAILED = 4,
+  NOT_RUNNING = 5,
+  RELOAD_FAILED = 6
+}
+
+interface NativeCore {
   startVpn(sessionJson: string, fd: number): number;
   stopVpn(): number;
   reloadConfig(): number;
@@ -21,7 +34,28 @@ export interface CoreBridge {
   version(): string;
 }
 
-// TODO(M1): 引入编译产物并导出
-// import nativeCore from 'libclash.so';
-// export const coreBridge: CoreBridge = nativeCore as CoreBridge;
-export const CORE_BRIDGE_READY = false;
+const core: NativeCore = nativeCore as NativeCore;
+
+export class CoreBridge {
+  /** 启动内核并绑定 TUN fd；TUN 由 VpnExtensionAbility 负责创建 */
+  static startVpn(session: SessionParams, tunFd: number): number {
+    return core.startVpn(JSON.stringify(session), tunFd);
+  }
+
+  static stopVpn(): number {
+    return core.stopVpn();
+  }
+
+  static reloadConfig(): number {
+    return core.reloadConfig();
+  }
+
+  /** 返回 {"ok":boolean,"message":string} */
+  static validateConfig(yamlPath: string): string {
+    return core.validateConfig(yamlPath);
+  }
+
+  static version(): string {
+    return core.version();
+  }
+}
