@@ -8,26 +8,20 @@
 | push tag `v*` | 构建 + 自动创建/更新 GitHub Release |
 | Actions → Run workflow（填 tag） | 同上（也可只留空只出 artifact） |
 
-## 一、必须先配一次：Command Line Tools 来源
+## 一、Command Line Tools：默认已内置直链（无需配置）
 
-华为 Command Line Tools 受华为开发者许可约束，**不允许公开再分发**，所以不能直接写死下载地址。二选一：
+`.ci/clt-url.txt` 里存了华为官方 CDN 直链（`commandline-tools-linux-x64-26.0.1.450.zip`，约 2.95 GB，带 `HW-CC-*` 签名参数）。
+workflow 的「获取 HarmonyOS Command Line Tools」步骤默认直接下载并解压（下载后会打印 sha256）。
 
-### 方式 A：私有仓库 Release 托管（推荐，社区通用做法）
+- 链接失效（403/404）时：去华为开发者官网重新获取链接，替换 `.ci/clt-url.txt` 即可；
+- 也可以用更高优先级的覆盖方式，无需改仓库文件：
+  1. Variables：`HARMONYOS_TOOLS_REPO` + `HARMONYOS_TOOLS_TAG`；Secrets：`HARMONYOS_TOOLS_TOKEN`（私有仓库存 zip，`gh release download`）
+  2. Secrets：`CLT_URL`（任意直链）+ 可选 `CLT_SHA256`
 
-1. 从华为开发者官网下载**最新版** Command Line Tools（Linux x64）zip；
-2. 建一个私有仓库（例如 `ches2010/harmonyos-tools`）；
-3. 建 Release，tag 如 `clt-26.0.0`，上传：
-   - `commandline-tools-linux-x64-<版本>.zip`（超过 2GB 就分卷：`.zip.part-aa`、`.zip.part-ab`…）
-   - `SHA256` 文本文件（第一行写整包 sha256）
-4. 本仓库 Settings → Secrets and variables → Actions：
-   - Variables：`HARMONYOS_TOOLS_REPO` = `ches2010/harmonyos-tools`；`HARMONYOS_TOOLS_TAG` = `clt-26.0.0`
-   - Secrets：`HARMONYOS_TOOLS_TOKEN` = 只读该私有仓库的 fine-grained token（Contents: Read）
+### 本地开发参考（非 CI 使用）
 
-### 方式 B：直链 zip
-
-Secrets：`CLT_URL`（zip 直链 URL，Actions 运行时能访问）；可选 `CLT_SHA256`。
-
-> 未配置任何来源时，`scripts/ci/fetch-clt.sh` 会直接失败并提示 `docs/ci.md`。
+- Linux x64：同 `.ci/clt-url.txt`
+- macOS arm64：`https://contentcenter-vali-drcn.dbankcdn.cn/pvt_2/DeveloperAlliance_package_901_9/15/v3/AomWkzpPS52wvWcEeKCYOw/commandline-tools-mac-arm64-26.0.1.450.zip?HW-CC-KV=V1&HW-CC-Date=20261222T033622Z&HW-CC-Expire=315360000&HW-CC-Sign=08A801CD9948A5F8268E8A731EE8A697D7C59AA5D60A47AB7DBBBC4BFA547275`
 
 ## 二、内核自动构建（core job）
 
