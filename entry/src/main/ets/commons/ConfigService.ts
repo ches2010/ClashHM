@@ -57,10 +57,55 @@ export class ConfigService {
       yaml = MINIMAL_RUNTIME_YAML;
       DiagLog.info('CFG', 'using minimal runtime.yaml');
     } else {
+      const normalized: string = ConfigService.normalizeHysteriaBandwidth(yaml);
+      if (normalized !== yaml) {
+        yaml = normalized;
+      }
       DiagLog.info('CFG', 'runtime.yaml from active profile, bytes=' + yaml.length);
     }
     const path: string = ConfigService.writeRuntime(filesDir, yaml);
     return path;
+  }
+
+  private static indentOf(line: string): string {
+    let i: number = 0;
+    while (i < line.length && line.charAt(i) === ' ') {
+      i++;
+    }
+    return line.substring(0, i);
+  }
+
+  /**
+   * 兼容性修正：部分订阅的 hysteria 节点用 up-mbps / down-mbps，
+   * 而 mihomo 只认 up / down（字符串，如 "11 Mbps"）→ 解析会报 "has unset fields: down, up"。
+   * 这里把这两种行改写成 up: "N Mbps" / down: "N Mbps"。
+   */
+  private static normalizeHysteriaBandwidth(yaml: string): string {
+    const lines: string[] = yaml.split('\n');
+    const out: string[] = [];
+    let changed: number = 0;
+    for (const line of lines) {
+      const trimmed: string = line.trim();
+      let replaced: string = line;
+      if (trimmed.indexOf('up-mbps:') === 0) {
+        const val: string = trimmed.substring('up-mbps:'.length).trim();
+        if (val.length > 0) {
+          replaced = ConfigService.indentOf(line) + 'up: "' + val + ' Mbps"';
+          changed = changed + 1;
+        }
+      } else if (trimmed.indexOf('down-mbps:') === 0) {
+        const val: string = trimmed.substring('down-mbps:'.length).trim();
+        if (val.length > 0) {
+          replaced = ConfigService.indentOf(line) + 'down: "' + val + ' Mbps"';
+          changed = changed + 1;
+        }
+      }
+      out.push(replaced);
+    }
+    if (changed > 0) {
+      DiagLog.info('CFG', 'normalized hysteria bandwidth lines: ' + changed);
+    }
+    return out.join('\n');
   }
 
   /** 确保 runtime.yaml 存在；否则重建 */
