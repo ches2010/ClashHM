@@ -5,7 +5,8 @@ import { DiagLog } from '../commons/DiagLog';
 import { DiagExport } from '../commons/DiagExport';
 import { ProfileStore, ProfileMeta } from '../commons/ProfileStore';
 import { ConfigService } from '../commons/ConfigService';
-import { ClashApi, ProxyGroup, DelayResult } from '../commons/ClashApi';
+import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/ClashApi';
+import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
 import { mediaquery } from '@kit.ArkUI';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
@@ -27,6 +28,10 @@ struct Index {
   @State groups: ProxyGroup[] = [];
   @State activeGroup: string = '';
   @State delays: DelayRow[] = [];
+  @State upRate: string = '0 B/s';
+  @State downRate: string = '0 B/s';
+  @State conns: ConnectionView[] = [];
+  private connTimer: number = -1;
   @State isWide: boolean = false;
   private wideListener: mediaquery.MediaQueryListener | null = null;
 
@@ -46,15 +51,23 @@ struct Index {
       if (snapshot.state === ConnectionState.CONNECTED) {
         ClashApi.configureFromFiles(ctx.filesDir);
         this.refreshProxies();
+        this.startPanel();
+      } else {
+        this.stopPanel();
       }
     });
     this.state = ConnectionService.getState();
+    if (this.state === ConnectionState.CONNECTED) {
+      ClashApi.configureFromFiles(ctx.filesDir);
+      this.startPanel();
+    }
   }
 
   aboutToDisappear(): void {
     if (this.wideListener !== null) {
       this.wideListener.off('change');
     }
+    this.stopPanel();
   }
 
   private ctx(): common.UIAbilityContext {
@@ -191,6 +204,57 @@ struct Index {
     // 走命令通道（mihomo 的 /configs 改模式需要 PATCH，HarmonyOS http 没有 PATCH）
     ConnectionService.requestMode(mode);
     this.hint = '已请求切换模式：' + mode;
+  }
+
+  private static humanRate(n: number): string {
+    if (n < 1024) {
+      return n + ' B/s';
+    }
+    if (n < 1024 * 1024) {
+      return (n / 1024).toFixed(1) + ' KB/s';
+    }
+    return (n / 1024 / 1024).toFixed(2) + ' MB/s';
+  }
+
+  private startPanel(): void {
+    const ctx: common.UIAbilityContext = this.ctx();
+    TrafficMonitor.start(ctx.filesDir, (s: TrafficSample): void => {
+      this.upRate = Index.humanRate(s.up);
+      this.downRate = Index.humanRate(s.down);
+    });
+    if (this.connTimer >= 0) {
+      clearInterval(this.connTimer);
+    }
+    this.connTimer = setInterval((): void => {
+      this.refreshConnections();
+    }, 3000);
+    this.refreshConnections();
+  }
+
+  private stopPanel(): void {
+    TrafficMonitor.stop();
+    if (this.connTimer >= 0) {
+      clearInterval(this.connTimer);
+      this.connTimer = -1;
+    }
+    this.conns = [];
+    this.upRate = '0 B/s';
+    this.downRate = '0 B/s';
+  }
+
+  private refreshConnections(): void {
+    ClashApi.configureFromFiles(this.ctx().filesDir);
+    ClashApi.getConnections()
+      .then((list: ConnectionView[]): void => {
+        if (list.length > 12) {
+          this.conns = list.slice(0, 12);
+        } else {
+          this.conns = list;
+        }
+      })
+      .catch((err: BusinessError): void => {
+        DiagLog.warn('UI', 'getConnections failed: ' + (err.message ?? String(err)));
+      });
   }
 
   private activeNodes(): string[] {
@@ -356,6 +420,44 @@ struct Index {
     }
   }
 
+  @Builder
+  panelSection() {
+    Divider()
+    Text('流量 / 连接')
+      .fontSize(16)
+    Text('↑ ' + this.upRate + '    ↓ ' + this.downRate)
+      .fontSize(13)
+    if (this.state !== ConnectionState.CONNECTED) {
+      Text('未连接')
+        .fontSize(12)
+        .opacity(0.6)
+    } else if (this.conns.length === 0) {
+      Text('暂无活动连接')
+        .fontSize(12)
+        .opacity(0.6)
+    } else {
+      ForEach(this.conns, (c: ConnectionView): void => {
+        Column({ space: 2 }) {
+          Text(c.host.length > 0 ? c.host : '(unknown)')
+            .fontSize(12)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .textAlign(TextAlign.Start)
+          Text(c.rule + (c.chain.length > 0 ? ' · ' + c.chain : ''))
+            .fontSize(10)
+            .opacity(0.6)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .textAlign(TextAlign.Start)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }, (c: ConnectionView): string => c.id)
+    }
+  }
+
   build() {
     Scroll() {
       if (this.isWide) {
@@ -370,6 +472,7 @@ struct Index {
           Column({ space: 12 }) {
             this.proxySection()
             this.groupsSection()
+            this.panelSection()
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -383,6 +486,7 @@ struct Index {
           this.subscriptionSection()
           this.proxySection()
           this.groupsSection()
+          this.panelSection()
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

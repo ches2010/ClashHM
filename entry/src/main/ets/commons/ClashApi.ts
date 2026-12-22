@@ -33,6 +33,38 @@ interface VersionResponse {
   version?: string;
 }
 
+interface RawConnectionMeta {
+  host?: string;
+  destinationIP?: string;
+  destinationPort?: string;
+  network?: string;
+  type?: string;
+}
+
+interface RawConnection {
+  id?: string;
+  metadata?: RawConnectionMeta;
+  upload?: number;
+  download?: number;
+  chains?: string[];
+  rule?: string;
+}
+
+interface ConnectionsResponse {
+  downloadTotal?: number;
+  uploadTotal?: number;
+  connections?: RawConnection[];
+}
+
+export interface ConnectionView {
+  id: string;
+  host: string;
+  rule: string;
+  chain: string;
+  upload: number;
+  download: number;
+}
+
 /**
  * mihomo 控制器客户端（127.0.0.1:9090，Bearer secret）。
  * 注意：分组名可能含 "/" 等字符，所有路径拼接都用 encodeURIComponent。
@@ -124,6 +156,35 @@ export class ClashApi {
     const txt: string = await ClashApi.request(http.RequestMethod.GET, path);
     const parsed: DelayResponse = JSON.parse(txt) as DelayResponse;
     return parsed.delay ?? -1;
+  }
+
+  /** 活动连接列表（GET /connections） */
+  static async getConnections(): Promise<ConnectionView[]> {
+    const txt: string = await ClashApi.request(http.RequestMethod.GET, '/connections');
+    const parsed: ConnectionsResponse = JSON.parse(txt) as ConnectionsResponse;
+    const out: ConnectionView[] = [];
+    const list: RawConnection[] = parsed.connections ?? [];
+    let index: number = 0;
+    for (const item of list) {
+      const meta: RawConnectionMeta | undefined = item.metadata;
+      let host: string = '';
+      if (meta !== undefined) {
+        host = meta.host ?? (meta.destinationIP ?? '');
+      }
+      const chains: string[] = item.chains ?? [];
+      const chain: string = chains.join(' < ');
+      const id: string = item.id ?? ('c' + index);
+      index = index + 1;
+      out.push({
+        id: id,
+        host: host,
+        rule: item.rule ?? '',
+        chain: chain,
+        upload: item.upload ?? 0,
+        download: item.download ?? 0
+      });
+    }
+    return out;
   }
 
   /** 有限并发批量测速；失败/超时记为 -1 */
