@@ -3,10 +3,12 @@ package main
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 
 	"github.com/metacubex/mihomo/config"
+	mconst "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
 )
 
@@ -14,6 +16,11 @@ import (
 // 说明：TUN 由 startTun(session, fd) 单独创建，所以这里强制关闭配置里的 tun；
 // controller 只监听回环，secret 由会话下发。
 func applyConfigFile(s *session) error {
+	// mihomo 的 geo 数据（geoip.metadb / geosite.dat）与缓存都放在 home dir。
+	// 把它指向 runtime.yaml 所在目录：App 已把 geo 数据随包解压到该目录，
+	// 否则连接瞬间 TUN 已接管而内核 DNS 未就绪，联网下载 geo 会 dns resolve failed。
+	mconst.SetHomeDir(filepath.Dir(s.ConfigPath))
+
 	data, err := os.ReadFile(s.ConfigPath)
 	if err != nil {
 		return err

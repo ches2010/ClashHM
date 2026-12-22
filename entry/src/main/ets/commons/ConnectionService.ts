@@ -8,6 +8,7 @@ import { VpnAuthorization } from './VpnAuthorization';
 import { BackgroundKeepAlive } from './BackgroundKeepAlive';
 import { DiagLog } from './DiagLog';
 import { ConfigService } from './ConfigService';
+import { GeoAssets } from './GeoAssets';
 
 const DOMAIN: number = 0xF1C2;
 const TAG: string = 'ClashHM-Conn';
@@ -132,6 +133,11 @@ export class ConnectionService {
         command.configPath = ConfigService.ensureRuntimeConfig(filesDir);
       } catch (cfgErr) {
         DiagLog.warn('CONN', 'prepare runtime.yaml failed: ' + ConnectionService.describe(cfgErr as BusinessError));
+      }
+      try {
+        await GeoAssets.ensure(ctx, ConfigService.runtimeDir(filesDir));
+      } catch (geoErr) {
+        DiagLog.warn('CONN', 'seed geo failed: ' + ConnectionService.describe(geoErr as BusinessError));
       }
       SessionStore.writeCommand(filesDir, command);
       DiagLog.info('CONN', 'command written, session=' + sessionId + ' config=' + command.configPath);
