@@ -6,6 +6,7 @@ import { util } from '@kit.ArkTS';
 import { SessionStore, VpnCommand, VpnStatus } from './SessionStore';
 import { VpnAuthorization } from './VpnAuthorization';
 import { BackgroundKeepAlive } from './BackgroundKeepAlive';
+import { DiagLog } from './DiagLog';
 
 const DOMAIN: number = 0xF1C2;
 const TAG: string = 'ClashHM-Conn';
@@ -102,6 +103,7 @@ export class ConnectionService {
     const sessionId: string = util.generateRandomUUID(true);
     const secret: string = util.generateRandomUUID(true) + util.generateRandomUUID(true);
     ConnectionService.sessionId = sessionId;
+    DiagLog.info('CONN', 'connect requested');
     ConnectionService.setState(ConnectionState.CONNECTING, '');
 
     const command: VpnCommand = {
@@ -125,6 +127,7 @@ export class ConnectionService {
 
     try {
       SessionStore.writeCommand(filesDir, command);
+      DiagLog.info('CONN', 'command written, session=' + sessionId + ' config=' + command.configPath);
 
       VpnAuthorization.subscribe((authorized: boolean): void => {
         denied = !authorized;
@@ -132,12 +135,14 @@ export class ConnectionService {
 
       try {
         await BackgroundKeepAlive.start(ctx, BUNDLE_NAME, ENTRY_ABILITY);
+        DiagLog.info('CONN', 'keepalive started');
       } catch (err) {
         hilog.warn(DOMAIN, TAG, 'keepalive start failed: %{public}s', ConnectionService.describe(err as BusinessError));
       }
 
       try {
         await vpnExtension.startVpnExtensionAbility(ConnectionService.vpnWant());
+        DiagLog.info('CONN', 'startVpnExtensionAbility returned');
       } catch (err) {
         throw new Error('拉起 VPN 扩展失败：' + ConnectionService.describe(err as BusinessError));
       }
@@ -151,10 +156,12 @@ export class ConnectionService {
         const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
         if (status !== undefined && status.sessionId === sessionId) {
           if (status.state === 'running') {
+            DiagLog.info('CONN', 'status running -> CONNECTED');
             ConnectionService.setState(ConnectionState.CONNECTED, '');
             return true;
           }
           if (status.state === 'error') {
+            DiagLog.error('CONN', 'extension error: ' + status.error);
             throw new Error(status.error.length > 0 ? status.error : 'VPN 启动失败');
           }
         }
@@ -164,6 +171,7 @@ export class ConnectionService {
     } catch (err) {
       const message: string = ConnectionService.describe(err as BusinessError);
       hilog.error(DOMAIN, TAG, 'connect failed: %{public}s', message);
+      DiagLog.error('CONN', 'connect failed: ' + message);
       // 清理：通知扩展停止并停掉长时任务
       try {
         const stopCommand: VpnCommand = command;
@@ -219,6 +227,7 @@ export class ConnectionService {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'disconnect issue: %{public}s', ConnectionService.describe(err as BusinessError));
     }
+    DiagLog.info('CONN', 'disconnected');
     ConnectionService.setState(ConnectionState.IDLE, '');
   }
 }

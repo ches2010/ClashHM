@@ -1,5 +1,7 @@
 # ClashHM
 
+[![Build unsigned HAP](https://github.com/ches2010/ClashHM/actions/workflows/build-unsigned-hap.yml/badge.svg)](https://github.com/ches2010/ClashHM/actions/workflows/build-unsigned-hap.yml)
+
 HarmonyOS 原生 Clash / mihomo 代理客户端（ArkTS/ArkUI + mihomo 内核 + 系统 TUN，双进程隔离）。
 
 > **状态：M0 工程骨架。** 技术方案已定稿；界面、内核桥与 VPN 扩展待开工。当前仓库包含工程骨架、方案文档与脚本占位。
@@ -78,8 +80,18 @@ bash scripts/build-hap.sh debug
 
 当前为 M1：先跑 `scripts/build-core.sh` 产出 `libclash.so`，再由 hvigor 编译 HAP。
 
+## CI：自动构建未签名 HAP 与发布
+
+- 工作流 `.github/workflows/build-unsigned-hap.yml`：
+  - push main / PR → 构建未签名 HAP 并上传 artifact
+  - push tag `v*` 或 Actions 手动填 tag → 自动创建/更新 GitHub Release（附 `ClashHM-<tag>-unsigned.hap` + `SHA256SUMS.txt`）
+- Command Line Tools 受华为许可限制不可公开分发，需要先配置来源：见 [docs/ci.md](docs/ci.md)
+- 未签名包真机安装步骤、应用内「导出日志」与 hdc 取日志：见 [docs/testing.md](docs/testing.md)
+
 ## 文档
 
+- [CI 与发布](docs/ci.md)
+- [真机测试与日志导出](docs/testing.md)
 - [开发技术方案 V1.0](docs/technical-plan.md)
 - [架构契约](docs/architecture.md)
 - [生态调研](docs/research-ecosystem.md)

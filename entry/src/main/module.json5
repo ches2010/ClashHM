@@ -8,6 +8,11 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "requestPermissions": [
+      { "name": "ohos.permission.INTERNET" },
+      { "name": "ohos.permission.GET_NETWORK_INFO" },
+      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",
@@ -22,7 +27,7 @@
         "skills": [
           {
             "entities": ["entity.system.home"],
-            "actions": ["action.system.home"]
+            "actions": ["ohos.want.action.home"]
           }
         ]
       }
@@ -34,16 +39,6 @@
         "type": "vpn",
         "exported": false,
         "description": "$string:vpn_ability_desc"
-      }
-    ],
-    "requestPermissions": [
-      { "name": "ohos.permission.INTERNET" },
-      { "name": "ohos.permission.GET_NETWORK_INFO" },
-      { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
-      {
-        "name": "ohos.permission.VPN",
-        "reason": "$string:vpn_permission_reason",
-        "usedScene": { "abilities": ["ClashVpnAbility"], "when": "inuse" }
       }
     ]
   }

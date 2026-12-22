@@ -3,6 +3,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SessionStore, VpnCommand, VpnState, VpnStatus } from '../commons/SessionStore';
 import { CoreBridge, CoreCode } from '../commons/CoreBridge';
+import { DiagLog } from '../commons/DiagLog';
 
 const DOMAIN: number = 0xF1C4;
 const TAG: string = 'ClashHM-Vpn';
@@ -23,6 +24,8 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
   private stopping?: Promise<void>;
 
   onCreate(): void {
+    DiagLog.init(this.context.filesDir, 'vpn');
+    DiagLog.info('VPN', 'onCreate');
     const command: VpnCommand | undefined = SessionStore.readCommand(this.context.filesDir);
     if (command === undefined || command.sessionId.length === 0) {
       hilog.error(DOMAIN, TAG, 'missing vpn-command.json, refuse to start');
@@ -49,6 +52,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       const config: vpnExtension.VpnConfig = this.buildVpnConfig(command);
       const fd: number = await this.createTunWithRetry(conn, config);
       this.connectionCreated = true;
+      DiagLog.info('VPN', 'TUN created fd=' + fd + ' mtu=' + command.mtu);
 
       this.publish('starting', '', 'core');
       const code: number = CoreBridge.startVpn(command, fd);
@@ -56,10 +60,12 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
         throw new Error('内核启动失败，返回码 ' + code);
       }
       this.publish('running', '', 'running');
+      DiagLog.info('VPN', 'core started, running');
       hilog.info(DOMAIN, TAG, 'vpn running, session=%{public}s', this.sessionId);
     } catch (err) {
       const message: string = ClashVpnAbility.describe(err);
       hilog.error(DOMAIN, TAG, 'start failed: %{public}s', message);
+      DiagLog.error('VPN', 'start failed: ' + message);
       await this.releaseResources();
       this.publish('error', message, 'error');
       this.clearTimer();
@@ -120,6 +126,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
           continue;
         }
         if (vpnError.code === 2203002) {
+          DiagLog.warn('VPN', 'create TUN failed 2203002 (another VPN active)');
           throw new Error('系统已有 VPN 连接，请先断开其他 VPN 后重试（2203002）');
         }
         throw err instanceof Error ? err : new Error(vpnError.message ?? String(err));
@@ -138,6 +145,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
     if (this.stopping !== undefined) {
       return;
     }
+    DiagLog.info('VPN', 'requestStop');
     this.publish('stopping', '', 'stopping');
     this.stopping = this.finishStop();
   }
@@ -200,6 +208,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
   }
 
   onDestroy(): void {
+    DiagLog.info('VPN', 'onDestroy');
     hilog.info(DOMAIN, TAG, 'destroyed, cleaning up');
     this.requestStop();
   }

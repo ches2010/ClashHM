@@ -1,8 +1,7 @@
 {
-  "modelVersion": "6.0.0",
-  "name": "clashhm",
-  "version": "0.1.0",
-  "description": "HarmonyOS native Clash/mihomo client",
-  "license": "GPL-3.0",
-  "dependencies": {}
+  "modelVersion": "26.0.0",
+  "description": "ClashHM — HarmonyOS native Clash/mihomo proxy client",
+  "dependencies": {},
+  "devDependencies": {},
+  "license": "GPL-3.0"
 }

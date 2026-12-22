@@ -5,5 +5,7 @@
   "main": "",
   "author": "",
   "license": "GPL-3.0",
-  "dependencies": {}
+  "dependencies": {
+    "libclashhm_napi.so": "file:./src/main/cpp/types/libclashhm_napi"
+  }
 }
