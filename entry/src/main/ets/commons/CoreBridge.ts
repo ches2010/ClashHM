@@ -32,6 +32,7 @@ interface NativeCore {
   reloadConfig(): number;
   validateConfig(yamlPath: string): string;
   version(): string;
+  lastError(): string;
 }
 
 const core: NativeCore = nativeCore as NativeCore;
@@ -57,5 +58,10 @@ export class CoreBridge {
 
   static version(): string {
     return core.version();
+  }
+
+  /** 最近一次失败原因（成功后清空） */
+  static lastError(): string {
+    return core.lastError();
   }
 }

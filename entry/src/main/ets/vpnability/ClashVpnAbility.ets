@@ -19,6 +19,7 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
   private connection?: vpnExtension.VpnConnection;
   private connectionCreated: boolean = false;
   private sessionId: string = '';
+  private coreVersion: string = '';
   private commandTimer: number = -1;
   private cleaned: boolean = false;
   private stopping?: Promise<void>;
@@ -26,6 +27,12 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
   onCreate(): void {
     DiagLog.init(this.context.filesDir, 'vpn');
     DiagLog.info('VPN', 'onCreate');
+    try {
+      this.coreVersion = CoreBridge.version();
+    } catch (_e) {
+      this.coreVersion = 'unknown';
+    }
+    DiagLog.info('VPN', 'core version: ' + this.coreVersion);
     const command: VpnCommand | undefined = SessionStore.readCommand(this.context.filesDir);
     if (command === undefined || command.sessionId.length === 0) {
       hilog.error(DOMAIN, TAG, 'missing vpn-command.json, refuse to start');
@@ -57,7 +64,13 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       this.publish('starting', '', 'core');
       const code: number = CoreBridge.startVpn(command, fd);
       if (code !== CoreCode.OK) {
-        throw new Error('内核启动失败，返回码 ' + code);
+        let detail: string = '';
+        try {
+          detail = CoreBridge.lastError();
+        } catch (_e) {
+          detail = '';
+        }
+        throw new Error(`内核启动失败，返回码 ${code}${detail.length > 0 ? '：' + detail : ''}`);
       }
       this.publish('running', '', 'running');
       DiagLog.info('VPN', 'core started, running');
@@ -191,7 +204,8 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       state: state,
       stage: stage,
       error: error,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      coreVersion: this.coreVersion
     };
     try {
       SessionStore.writeStatus(this.context.filesDir, status);

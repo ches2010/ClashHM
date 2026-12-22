@@ -4,6 +4,7 @@ declare const nativeCore: {
   reloadConfig(): number;
   validateConfig(yamlPath: string): string;
   version(): string;
+  lastError(): string;
 };
 
 export default nativeCore;

@@ -38,9 +38,21 @@ type validateResult struct {
 }
 
 var (
-	stateMu sync.Mutex
-	active  *runtimeState
+	stateMu   sync.Mutex
+	active    *runtimeState
+	lastError string
 )
+
+func setLastError(msg string) {
+	lastError = msg
+}
+
+// ClashLastError 返回最近一次失败原因（成功启动后清空）。调用方用 ClashFreeString 释放。
+//
+//export ClashLastError
+func ClashLastError() *C.char {
+	return C.CString(lastError)
+}
 
 // ClashStartVpn 启动内核：应用配置 → 绑定 TUN fd。
 //
@@ -52,6 +64,7 @@ func ClashStartVpn(sessionJSON *C.char, fd C.int) C.int {
 
 	sess, err := parseSession(C.GoString(sessionJSON))
 	if err != nil {
+		setLastError("invalid session: " + err.Error())
 		mlog.Warnln("[clashhm] invalid session: %s", err.Error())
 		return C.int(CodeSessionInvalid)
 	}
@@ -64,17 +77,20 @@ func ClashStartVpn(sessionJSON *C.char, fd C.int) C.int {
 	}
 
 	if err := applyConfigFile(sess); err != nil {
+		setLastError("apply config: " + err.Error())
 		mlog.Errorln("[clashhm] apply config failed: %s", err.Error())
 		return C.int(CodeConfigFailed)
 	}
 
 	closer, err := startTun(sess, int(fd))
 	if err != nil {
+		setLastError("start tun: " + err.Error())
 		mlog.Errorln("[clashhm] start tun failed: %s", err.Error())
 		unloadConfig()
 		return C.int(CodeTunFailed)
 	}
 
+	setLastError("")
 	active = &runtimeState{session: sess, closer: closer}
 	return C.int(CodeOK)
 }
@@ -112,6 +128,7 @@ func ClashReloadConfig() C.int {
 		return C.int(CodeNotRunning)
 	}
 	if err := applyConfigFile(active.session); err != nil {
+		setLastError("reload config: " + err.Error())
 		mlog.Errorln("[clashhm] reload config failed: %s", err.Error())
 		return C.int(CodeReloadFailed)
 	}

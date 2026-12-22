@@ -9,6 +9,7 @@ int ClashStopVpn(void);
 int ClashReloadConfig(void);
 char *ClashValidateConfig(const char *yamlPath);
 char *ClashCoreVersion(void);
+char *ClashLastError(void);
 void ClashFreeString(char *p);
 }
 
@@ -77,6 +78,16 @@ napi_value JsValidateConfig(napi_env env, napi_callback_info info) {
     return ToString(env, out);
 }
 
+napi_value JsLastError(napi_env env, napi_callback_info info) {
+    (void)info;
+    char *res = ClashLastError();
+    std::string out = res ? std::string(res) : std::string("");
+    if (res) {
+        ClashFreeString(res);
+    }
+    return ToString(env, out);
+}
+
 napi_value JsVersion(napi_env env, napi_callback_info info) {
     (void)info;
     char *res = ClashCoreVersion();
@@ -97,6 +108,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         {"reloadConfig", nullptr, JsReloadConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"validateConfig", nullptr, JsValidateConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"version", nullptr, JsVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"lastError", nullptr, JsLastError, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

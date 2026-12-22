@@ -7,6 +7,7 @@ import { SessionStore, VpnCommand, VpnStatus } from './SessionStore';
 import { VpnAuthorization } from './VpnAuthorization';
 import { BackgroundKeepAlive } from './BackgroundKeepAlive';
 import { DiagLog } from './DiagLog';
+import { ConfigService } from './ConfigService';
 
 const DOMAIN: number = 0xF1C2;
 const TAG: string = 'ClashHM-Conn';
@@ -126,6 +127,11 @@ export class ConnectionService {
     let timedOut: boolean = false;
 
     try {
+      try {
+        command.configPath = ConfigService.ensureRuntimeConfig(filesDir);
+      } catch (cfgErr) {
+        DiagLog.warn('CONN', 'prepare runtime.yaml failed: ' + ConnectionService.describe(cfgErr as BusinessError));
+      }
       SessionStore.writeCommand(filesDir, command);
       DiagLog.info('CONN', 'command written, session=' + sessionId + ' config=' + command.configPath);
 

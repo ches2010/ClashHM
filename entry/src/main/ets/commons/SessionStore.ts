@@ -26,6 +26,7 @@ export interface VpnStatus {
   stage: string;
   error: string;
   updatedAt: number;
+  coreVersion: string;
 }
 
 /**
