@@ -4,6 +4,11 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { SessionStore, VpnStatus } from './SessionStore';
 import { DiagLog } from './DiagLog';
 
+interface CardData {
+  statusText: string;
+  hintText: string;
+}
+
 /** 连接状态变化时刷新已添加的桌面卡片 */
 export class WidgetService {
   static async refresh(context: common.UIAbilityContext): Promise<void> {
@@ -31,7 +36,7 @@ export class WidgetService {
           state = '连接失败';
         }
       }
-      const data: Record<string, string> = { statusText: state, hintText: '点击打开 ClashHM' };
+      const data: CardData = { statusText: state, hintText: '点击打开 ClashHM' };
       for (const id of ids) {
         try {
           await formProvider.updateForm(id, formBindingData.createFormBindingData(data));
