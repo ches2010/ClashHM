@@ -9,6 +9,7 @@ export interface AppSettingsData {
   mtu: number;
   appMode: AppAccessMode;
   appList: string[];
+  appLabels: Record<string, string>;
 }
 
 /** 轻量设置存储（filesDir/settings.json，tmp + rename 原子写）：协议栈 / MTU / 分应用 */
@@ -21,7 +22,7 @@ export class AppSettings {
   }
 
   static defaults(): AppSettingsData {
-    const d: AppSettingsData = { stack: 'system', mtu: 1400, appMode: 'off', appList: [] };
+    const d: AppSettingsData = { stack: 'system', mtu: 1400, appMode: 'off', appList: [], appLabels: {} };
     return d;
   }
 
@@ -72,6 +73,17 @@ export class AppSettings {
           }
         }
         d.appList = list;
+      }
+      if (parsed.appLabels !== undefined && parsed.appLabels !== null) {
+        const labels: Record<string, string> = {};
+        const keys: string[] = Object.keys(parsed.appLabels);
+        for (const k of keys) {
+          const v: string = parsed.appLabels[k];
+          if (typeof v === 'string' && v.length > 0) {
+            labels[k] = v;
+          }
+        }
+        d.appLabels = labels;
       }
     } catch (_e) {
     }

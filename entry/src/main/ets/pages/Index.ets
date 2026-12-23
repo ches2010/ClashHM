@@ -9,6 +9,7 @@ import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/Cl
 import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
 import { mediaquery } from '@kit.ArkUI';
 import { AppSettings, AppSettingsData, TunStack, AppAccessMode } from '../commons/AppSettings';
+import { AppPicker, PickedApp } from '../commons/AppPicker';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
 
@@ -36,7 +37,8 @@ struct Index {
   @State isWide: boolean = false;
   @State stack: TunStack = 'system';
   @State appMode: AppAccessMode = 'off';
-  @State appListText: string = '';
+  @State appList: string[] = [];
+  @State appLabels: Record<string, string> = {};
   private wideListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear(): void {
@@ -52,7 +54,8 @@ struct Index {
     const saved: AppSettingsData = AppSettings.read(ctx.filesDir);
     this.stack = saved.stack;
     this.appMode = saved.appMode;
-    this.appListText = saved.appList.join(',');
+    this.appList = saved.appList;
+    this.appLabels = saved.appLabels;
     ConnectionService.onChange((snapshot: ConnectionSnapshot): void => {
       this.state = snapshot.state;
       this.detail = snapshot.error;
@@ -131,24 +134,88 @@ struct Index {
     }
   }
 
-  private applyApps(mode: AppAccessMode, listText: string): void {
+  private appLabel(name: string): string {
+    const label: string | undefined = this.appLabels[name];
+    if (label !== undefined && label.length > 0) {
+      return label + '（' + name + '）';
+    }
+    return name;
+  }
+
+  private onPickApps(): void {
+    if (this.busy) {
+      return;
+    }
+    if (!AppPicker.supported()) {
+      this.hint = '当前设备不支持系统应用选择器';
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    AppPicker.select(ctx, 50).then((picked: PickedApp[]): void => {
+      if (picked.length === 0) {
+        return;
+      }
+      const list: string[] = this.appList.slice();
+      const labels: Record<string, string> = {};
+      for (const k of this.appList) {
+        const old: string | undefined = this.appLabels[k];
+        if (old !== undefined) {
+          labels[k] = old;
+        }
+      }
+      for (const p of picked) {
+        if (p.bundleName.length === 0) {
+          continue;
+        }
+        if (list.indexOf(p.bundleName) < 0) {
+          list.push(p.bundleName);
+        }
+        labels[p.bundleName] = p.label.length > 0 ? p.label : p.bundleName;
+      }
+      this.appList = list;
+      this.appLabels = labels;
+      this.hint = '已选 ' + picked.length + ' 个应用，点「保存分应用设置」生效';
+    }).catch((err: BusinessError): void => {
+      this.hint = '选择应用失败：' + AppPicker.describe(err);
+      DiagLog.warn('UI', 'app picker failed: ' + AppPicker.describe(err));
+    });
+  }
+
+  private removeApp(name: string): void {
+    const list: string[] = [];
+    const labels: Record<string, string> = {};
+    for (const k of this.appList) {
+      if (k !== name) {
+        list.push(k);
+        const v: string | undefined = this.appLabels[k];
+        if (v !== undefined) {
+          labels[k] = v;
+        }
+      }
+    }
+    this.appList = list;
+    this.appLabels = labels;
+  }
+
+  private applyApps(mode: AppAccessMode, list: string[]): void {
     if (this.busy) {
       return;
     }
     const ctx: common.UIAbilityContext = this.ctx();
     const cur: AppSettingsData = AppSettings.read(ctx.filesDir);
-    const list: string[] = AppSettings.parseList(listText);
-    if (mode === 'allow' && list.length === 0) {
-      this.hint = '白名单模式至少填写一个合法包名';
+    if ((mode === 'allow' || mode === 'deny') && list.length === 0) {
+      this.hint = (mode === 'allow' ? '白名单' : '黑名单') + '至少选择一个应用';
       return;
     }
     const changed: boolean = cur.appMode !== mode || cur.appList.join(',') !== list.join(',');
     if (!changed) {
+      this.hint = '分应用设置未变化';
       return;
     }
-    AppSettings.write(ctx.filesDir, { stack: cur.stack, mtu: cur.mtu, appMode: mode, appList: list });
+    AppSettings.write(ctx.filesDir, {
+      stack: cur.stack, mtu: cur.mtu, appMode: mode, appList: list, appLabels: this.appLabels
+    });
     this.appMode = mode;
-    this.appListText = list.join(',');
     if (this.state === ConnectionState.CONNECTED) {
       this.busy = true;
       this.hint = '分应用设置已保存，正在重连...';
@@ -435,33 +502,57 @@ struct Index {
         .fontSize(13)
         .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
         .onClick((): void => {
-          this.applyApps('off', this.appListText);
+          this.applyApps('off', this.appList);
         })
       Button('白名单' + (this.appMode === 'allow' ? ' ✓' : ''))
         .width(100)
         .fontSize(13)
         .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
         .onClick((): void => {
-          this.applyApps('allow', this.appListText);
+          this.applyApps('allow', this.appList);
         })
       Button('黑名单' + (this.appMode === 'deny' ? ' ✓' : ''))
         .width(100)
         .fontSize(13)
         .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
         .onClick((): void => {
-          this.applyApps('deny', this.appListText);
+          this.applyApps('deny', this.appList);
         })
     }
-    TextInput({ placeholder: '应用包名，逗号分隔，如 com.tencent.mm', text: this.appListText })
+    Button('从系统选择器选择应用')
       .width('100%')
-      .onChange((value: string): void => {
-        this.appListText = value;
+      .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+      .onClick((): void => {
+        this.onPickApps();
       })
+    if (this.appList.length === 0) {
+      Text('尚未选择应用')
+        .fontSize(12)
+        .opacity(0.6)
+    } else {
+      ForEach(this.appList, (name: string): void => {
+        Row({ space: 8 }) {
+          Text(this.appLabel(name))
+            .fontSize(12)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button('移除')
+            .fontSize(11)
+            .height(28)
+            .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+            .onClick((): void => {
+              this.removeApp(name);
+            })
+        }
+        .width('100%')
+      }, (name: string): string => name)
+    }
     Button('保存分应用设置')
       .width('100%')
       .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
       .onClick((): void => {
-        this.applyApps(this.appMode, this.appListText);
+        this.applyApps(this.appMode, this.appList);
       })
     Text('白名单：仅所选应用走 VPN；黑名单：所选应用绕过 VPN。保存后若已连接会自动重连。')
       .fontSize(11)

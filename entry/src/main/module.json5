@@ -20,6 +20,9 @@
           "abilities": ["EntryAbility"],
           "when": "always"
         }
+      },
+      {
+        "name": "ohos.permission.USE_FRAUD_APP_PICKER"
       }
     ],
     "abilities": [
