@@ -7,11 +7,20 @@ import { ProfileStore, ProfileMeta } from '../commons/ProfileStore';
 import { ConfigService } from '../commons/ConfigService';
 import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/ClashApi';
 import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
-import { mediaquery } from '@kit.ArkUI';
 import { AppSettings, AppSettingsData, TunStack, AppAccessMode } from '../commons/AppSettings';
 import { AppPicker, PickedApp } from '../commons/AppPicker';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
+
+// 方向 A「仪表」token
+const C_BG: string = '#0b0e13';
+const C_PANEL: string = '#11161d';
+const C_PANEL2: string = '#0e131a';
+const C_LINE: string = '#1d2632';
+const C_TXT: string = '#e5ede7';
+const C_MUT: string = '#7c8b86';
+const C_ACC: string = '#5cf2a8';
+const C_DIM: string = '#586773';
 
 interface DelayRow {
   name: string;
@@ -33,23 +42,18 @@ struct Index {
   @State upRate: string = '0 B/s';
   @State downRate: string = '0 B/s';
   @State conns: ConnectionView[] = [];
-  private connTimer: number = -1;
-  @State isWide: boolean = false;
   @State stack: TunStack = 'system';
   @State appMode: AppAccessMode = 'off';
   @State appList: string[] = [];
   @State appLabels: Record<string, string> = {};
-  private wideListener: mediaquery.MediaQueryListener | null = null;
+  @State tabIndex: number = 0;
+  @State mode: string = 'rule';
+  private connTimer: number = -1;
 
   aboutToAppear(): void {
-    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const ctx: common.UIAbilityContext = this.ctx();
     DiagLog.init(ctx.filesDir, 'ui');
     DiagLog.info('UI', 'Index aboutToAppear');
-    this.wideListener = mediaquery.matchMediaSync('(min-width: 600vp)');
-    this.isWide = this.wideListener.matches;
-    this.wideListener.on('change', (result: mediaquery.MediaQueryResult): void => {
-      this.isWide = result.matches;
-    });
     ConnectionService.init(ctx);
     const saved: AppSettingsData = AppSettings.read(ctx.filesDir);
     this.stack = saved.stack;
@@ -75,9 +79,6 @@ struct Index {
   }
 
   aboutToDisappear(): void {
-    if (this.wideListener !== null) {
-      this.wideListener.off('change');
-    }
     this.stopPanel();
   }
 
@@ -89,6 +90,19 @@ struct Index {
     const msg: string = (err as BusinessError).message ?? String(err);
     this.hint = prefix + msg;
     DiagLog.error('UI', prefix + msg);
+  }
+
+  private stateLabel(): string {
+    if (this.state === ConnectionState.CONNECTED) {
+      return '已连接';
+    }
+    if (this.state === ConnectionState.CONNECTING) {
+      return '连接中';
+    }
+    if (this.state === ConnectionState.FAILED) {
+      return '连接失败';
+    }
+    return '未连接';
   }
 
   private onToggle(): void {
@@ -115,7 +129,9 @@ struct Index {
     if (cur.stack === stack) {
       return;
     }
-    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels });
+    AppSettings.write(ctx.filesDir, {
+      stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels
+    });
     this.stack = stack;
     if (this.state === ConnectionState.CONNECTED) {
       this.busy = true;
@@ -174,7 +190,7 @@ struct Index {
       }
       this.appList = list;
       this.appLabels = labels;
-      this.hint = '已选 ' + picked.length + ' 个应用，点「保存分应用设置」生效';
+      this.hint = '已选 ' + picked.length + ' 个应用，点「保存并应用」生效';
     }).catch((err: BusinessError): void => {
       this.hint = '选择应用失败：' + AppPicker.describe(err);
       DiagLog.warn('UI', 'app picker failed: ' + AppPicker.describe(err));
@@ -300,7 +316,6 @@ struct Index {
         if (!found && groups.length > 0) {
           this.activeGroup = groups[0].name;
         }
-        this.hint = '分组 ' + groups.length + ' 个';
       })
       .catch((err: BusinessError): void => {
         this.fail('读取代理失败：', err);
@@ -341,6 +356,7 @@ struct Index {
   private onMode(mode: string): void {
     // 走命令通道（mihomo 的 /configs 改模式需要 PATCH，HarmonyOS http 没有 PATCH）
     ConnectionService.requestMode(mode);
+    this.mode = mode;
     this.hint = '已请求切换模式：' + mode;
   }
 
@@ -424,319 +440,661 @@ struct Index {
     return name;
   }
 
+  // ---------- 通用小部件 ----------
   @Builder
-  headerSection() {
-    Text('ClashHM')
-      .fontSize(26)
-      .fontWeight(FontWeight.Bold)
-    Text('状态：' + this.state)
-      .fontSize(15)
-    if (this.detail.length > 0) {
-      Text(this.detail)
-        .fontSize(12)
-        .opacity(0.6)
+  pageHead(title: string, right: string) {
+    Row() {
+      Text(title)
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(C_TXT)
+      Blank()
+      Text(right)
+        .fontSize(10)
+        .fontColor(C_DIM)
     }
-    Row({ space: 10 }) {
-      Button(this.state === ConnectionState.CONNECTED ? '断开' : '连接')
-        .width(140)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.onToggle();
-        })
-      Button('导出日志')
-        .width(140)
-        .enabled(!this.busy)
-        .onClick((): void => {
-          this.onExport();
-        })
-    }
+    .width('100%')
+    .padding({ left: 22, right: 22, top: 8, bottom: 6 })
+  }
 
-    if (this.exportHint.length > 0) {
-      Text(this.exportHint)
+  @Builder
+  smallHint(text: string) {
+    if (text.length > 0) {
+      Text(text)
         .fontSize(11)
-        .opacity(0.6)
+        .fontColor(C_DIM)
+        .lineHeight(16)
+        .width('100%')
+        .padding({ top: 10 })
     }
   }
 
+  // ---------- 首页 ----------
   @Builder
-  stackSection() {
-    Divider()
-    Text('协议栈')
-      .fontSize(16)
-    Row({ space: 10 }) {
-      Button('system' + (this.stack === 'system' ? ' ✓' : ''))
-        .width(108)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.onStack('system');
-        })
-      Button('gvisor' + (this.stack === 'gvisor' ? ' ✓' : ''))
-        .width(108)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.onStack('gvisor');
-        })
-      Button('mixed' + (this.stack === 'mixed' ? ' ✓' : ''))
-        .width(108)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.onStack('mixed');
-        })
-    }
-    Text('已连接时切换会自动断开并重连 TUN；未连接时下次连接生效')
-      .fontSize(11)
-      .opacity(0.6)
-  }
+  homePage() {
+    Column() {
+      this.pageHead('连接', 'mihomo v1.19.35')
+      Scroll() {
+        Column() {
+          Stack() {
+            Progress({ value: 78, total: 100, type: ProgressType.Ring })
+              .width(224)
+              .height(224)
+              .color(C_ACC)
+              .backgroundColor(C_LINE)
+              .style({ strokeWidth: 4 })
+            Column({ space: 4 }) {
+              Text(this.stateLabel())
+                .fontSize(23)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(C_TXT)
+              Text(this.state === ConnectionState.CONNECTED ? '已建立隧道' : '按下连接开始')
+                .fontSize(10)
+                .fontColor(C_MUT)
+            }
+          }
+          .width(232)
+          .height(232)
+          .margin({ top: 10 })
 
-  @Builder
-  appsSection() {
-    Divider()
-    Text('分应用代理')
-      .fontSize(16)
-    Row({ space: 10 }) {
-      Button('关闭' + (this.appMode === 'off' ? ' ✓' : ''))
-        .width(100)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.applyApps('off', this.appList);
-        })
-      Button('白名单' + (this.appMode === 'allow' ? ' ✓' : ''))
-        .width(100)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.applyApps('allow', this.appList);
-        })
-      Button('黑名单' + (this.appMode === 'deny' ? ' ✓' : ''))
-        .width(100)
-        .fontSize(13)
-        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-        .onClick((): void => {
-          this.applyApps('deny', this.appList);
-        })
-    }
-    Button('从系统选择器选择应用')
-      .width('100%')
-      .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-      .onClick((): void => {
-        this.onPickApps();
-      })
-    if (this.appList.length === 0) {
-      Text('尚未选择应用')
-        .fontSize(12)
-        .opacity(0.6)
-    } else {
-      ForEach(this.appList, (name: string): void => {
-        Row({ space: 8 }) {
-          Text(this.appLabel(name))
-            .fontSize(12)
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('移除')
-            .fontSize(11)
-            .height(28)
+          Row({ space: 24 }) {
+            Text('↑ ' + this.upRate)
+              .fontSize(12)
+              .fontColor(C_TXT)
+            Text('↓ ' + this.downRate)
+              .fontSize(12)
+              .fontColor(C_TXT)
+          }
+          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .margin({ top: 6 })
+
+          Button(this.state === ConnectionState.CONNECTED ? '断开连接' : '连接')
+            .width('100%')
+            .height(46)
+            .margin({ top: 14 })
+            .fontSize(15)
+            .fontColor(this.state === ConnectionState.CONNECTED ? C_ACC : C_TXT)
+            .backgroundColor(this.state === ConnectionState.CONNECTED ? '#16241f' : '#182130')
+            .borderRadius(14)
+            .border({ width: 1, color: this.state === ConnectionState.CONNECTED ? '#2c5a47' : C_LINE })
             .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
             .onClick((): void => {
-              this.removeApp(name);
+              this.onToggle();
             })
-        }
-        .width('100%')
-      }, (name: string): string => name)
-    }
-    Button('保存分应用设置')
-      .width('100%')
-      .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
-      .onClick((): void => {
-        this.applyApps(this.appMode, this.appList);
-      })
-    Text('白名单：仅所选应用走 VPN；黑名单：所选应用绕过 VPN。保存后若已连接会自动重连。')
-      .fontSize(11)
-      .opacity(0.6)
-  }
 
-  @Builder
-  subscriptionSection() {
-    Divider()
-    Text('订阅')
-      .fontSize(16)
-    TextInput({ placeholder: '订阅 URL（Clash YAML，https）', text: this.subUrl })
-      .width('100%')
-      .onChange((value: string): void => {
-        this.subUrl = value;
-      })
-    Button('导入 / 更新订阅')
-      .width('100%')
-      .enabled(!this.busy)
-      .onClick((): void => {
-        this.onImport();
-      })
-  }
-
-  @Builder
-  proxySection() {
-    Divider()
-    Text('代理')
-      .fontSize(16)
-    Row({ space: 10 }) {
-      Button('刷新节点')
-        .width(120)
-        .enabled(this.state === ConnectionState.CONNECTED)
-        .onClick((): void => {
-          this.refreshProxies();
-        })
-      Button('测速')
-        .width(100)
-        .enabled(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0)
-        .onClick((): void => {
-          this.onDelay();
-        })
-    }
-    Row({ space: 10 }) {
-      Button('规则')
-        .width(80)
-        .enabled(this.state === ConnectionState.CONNECTED)
-        .onClick((): void => {
-          this.onMode('rule');
-        })
-      Button('全局')
-        .width(80)
-        .enabled(this.state === ConnectionState.CONNECTED)
-        .onClick((): void => {
-          this.onMode('global');
-        })
-      Button('直连')
-        .width(80)
-        .enabled(this.state === ConnectionState.CONNECTED)
-        .onClick((): void => {
-          this.onMode('direct');
-        })
-    }
-    if (this.hint.length > 0) {
-      Text(this.hint)
-        .fontSize(12)
-        .opacity(0.7)
-    }
-  }
-
-  @Builder
-  groupsSection() {
-    if (this.groups.length > 0) {
-      Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(this.groups, (g: ProxyGroup): void => {
-          Button(g.name)
-            .fontSize(12)
-            .height(30)
-            .margin(4)
-            .onClick((): void => {
-              this.activeGroup = g.name;
-              this.delays = [];
-            })
-        }, (g: ProxyGroup): string => g.name)
-      }
-      .width('100%')
-    }
-    if (this.activeNodes().length > 0) {
-      Text('分组：' + this.activeGroup)
-        .fontSize(13)
-        .opacity(0.8)
-      Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(this.activeNodes(), (node: string): void => {
-          Button(this.nodeLabel(node))
-            .fontSize(11)
-            .height(30)
-            .margin(3)
-            .onClick((): void => {
-              this.onSelectNode(node);
-            })
-        }, (node: string): string => node)
-      }
-      .width('100%')
-    }
-  }
-
-  @Builder
-  panelSection() {
-    Divider()
-    Text('流量 / 连接')
-      .fontSize(16)
-    Text('↑ ' + this.upRate + '    ↓ ' + this.downRate)
-      .fontSize(13)
-    if (this.state !== ConnectionState.CONNECTED) {
-      Text('未连接')
-        .fontSize(12)
-        .opacity(0.6)
-    } else if (this.conns.length === 0) {
-      Text('暂无活动连接')
-        .fontSize(12)
-        .opacity(0.6)
-    } else {
-      ForEach(this.conns, (c: ConnectionView): void => {
-        Column({ space: 2 }) {
-          Text(c.host.length > 0 ? c.host : '(unknown)')
-            .fontSize(12)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
-          Text(c.rule + (c.chain.length > 0 ? ' · ' + c.chain : ''))
-            .fontSize(10)
-            .opacity(0.6)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      }, (c: ConnectionView): string => c.id)
-    }
-  }
-
-  build() {
-    Scroll() {
-      if (this.isWide) {
-        Row({ space: 16 }) {
-          Column({ space: 12 }) {
-            this.headerSection()
-            this.stackSection()
-            this.appsSection()
-            this.subscriptionSection()
+          if (this.detail.length > 0) {
+            this.smallHint(this.detail)
           }
-          .width('46%')
-          .alignItems(HorizontalAlign.Start)
-
-          Column({ space: 12 }) {
-            this.proxySection()
-            this.groupsSection()
-            this.panelSection()
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          this.smallHint('模式 ' + this.mode + ' · 协议栈 ' + this.stack + ' · 分应用 ' + this.appMode)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Top)
-        .padding(16)
-      } else {
-        Column({ space: 12 }) {
-          this.headerSection()
-          this.stackSection()
-          this.appsSection()
-          this.subscriptionSection()
-          this.proxySection()
-          this.groupsSection()
-          this.panelSection()
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding(16)
+        .padding({ left: 22, right: 22, bottom: 24 })
       }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  // ---------- 订阅 ----------
+  @Builder
+  subPage() {
+    Column() {
+      this.pageHead('订阅', 'Clash YAML · https')
+      Scroll() {
+        Column() {
+          Text('订阅地址')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 16, bottom: 8 })
+          Row({ space: 8 }) {
+            TextInput({ placeholder: 'https://…', text: this.subUrl })
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(12)
+              .fontColor(C_TXT)
+              .placeholderColor(C_DIM)
+              .backgroundColor(C_PANEL2)
+              .borderRadius(10)
+              .border({ width: 1, color: C_LINE })
+              .onChange((value: string): void => {
+                this.subUrl = value;
+              })
+            Button('更新')
+              .width(64)
+              .height(40)
+              .fontSize(12)
+              .fontColor(C_TXT)
+              .backgroundColor('#182130')
+              .borderRadius(10)
+              .enabled(!this.busy)
+              .onClick((): void => {
+                this.onImport();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Button('导入 / 更新订阅')
+            .width('100%')
+            .height(42)
+            .margin({ top: 16 })
+            .fontSize(13)
+            .fontColor(C_TXT)
+            .backgroundColor('#182130')
+            .borderRadius(12)
+            .enabled(!this.busy)
+            .onClick((): void => {
+              this.onImport();
+            })
+
+          this.smallHint('更新后若已连接会自动重载配置（validate → reload，失败回滚 .bak）。')
+          this.smallHint(this.hint)
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  // ---------- 节点 ----------
+  @Builder
+  nodePage() {
+    Column() {
+      this.pageHead('节点', this.groups.length > 0 ? ('分组 ' + this.groups.length + ' 个') : '未连接')
+      Scroll() {
+        Column() {
+          Text('模式')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 14, bottom: 8 })
+          Row() {
+            Button('规则')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.mode === 'rule' ? C_ACC : C_MUT)
+              .backgroundColor(this.mode === 'rule' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(this.state === ConnectionState.CONNECTED)
+              .onClick((): void => {
+                this.onMode('rule');
+              })
+            Button('全局')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.mode === 'global' ? C_ACC : C_MUT)
+              .backgroundColor(this.mode === 'global' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(this.state === ConnectionState.CONNECTED)
+              .onClick((): void => {
+                this.onMode('global');
+              })
+            Button('直连')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.mode === 'direct' ? C_ACC : C_MUT)
+              .backgroundColor(this.mode === 'direct' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(this.state === ConnectionState.CONNECTED)
+              .onClick((): void => {
+                this.onMode('direct');
+              })
+          }
+          .width('100%')
+          .borderRadius(10)
+          .border({ width: 1, color: C_LINE })
+          .clip(true)
+
+          Row() {
+            Text('分组')
+              .fontSize(11)
+              .fontColor(C_MUT)
+            Blank()
+            Text('测速')
+              .fontSize(11)
+              .fontColor(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0 ? C_ACC : C_DIM)
+              .onClick((): void => {
+                this.onDelay();
+              })
+          }
+          .width('100%')
+          .padding({ top: 18, bottom: 8 })
+
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(this.groups, (g: ProxyGroup): void => {
+              Button(g.name)
+                .fontSize(11)
+                .height(30)
+                .margin({ right: 6, bottom: 6 })
+                .fontColor(this.activeGroup === g.name ? C_ACC : C_MUT)
+                .backgroundColor(this.activeGroup === g.name ? '#16241f' : C_PANEL2)
+                .borderRadius(15)
+                .border({ width: 1, color: this.activeGroup === g.name ? '#2c5a47' : C_LINE })
+                .onClick((): void => {
+                  this.activeGroup = g.name;
+                  this.delays = [];
+                })
+            }, (g: ProxyGroup): string => g.name)
+          }
+          .width('100%')
+
+          if (this.activeNodes().length === 0) {
+            Text('连接后可查看节点并测速')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+              .padding({ top: 12 })
+          } else {
+            Column() {
+              ForEach(this.activeNodes(), (node: string): void => {
+                Row() {
+                  Text(this.nodeLabel(node))
+                    .fontSize(13)
+                    .fontColor(C_TXT)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (this.delayOf(node) > 0) {
+                    Text(this.delayOf(node).toFixed(0) + ' ms')
+                      .fontSize(11)
+                      .fontColor(C_MUT)
+                  }
+                }
+                .width('100%')
+                .height(44)
+                .border({ width: { bottom: 1 }, color: C_LINE })
+                .onClick((): void => {
+                  this.onSelectNode(node);
+                })
+              }, (node: string): string => node)
+            }
+            .width('100%')
+          }
+          this.smallHint(this.hint)
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  // ---------- 分应用 ----------
+  @Builder
+  appPage() {
+    Column() {
+      this.pageHead('分应用', this.appMode === 'off' ? '已关闭' : (this.appList.length + ' 个应用'))
+      Scroll() {
+        Column() {
+          Row() {
+            Button('关闭')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.appMode === 'off' ? C_ACC : C_MUT)
+              .backgroundColor(this.appMode === 'off' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.applyApps('off', this.appList);
+              })
+            Button('白名单')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.appMode === 'allow' ? C_ACC : C_MUT)
+              .backgroundColor(this.appMode === 'allow' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.applyApps('allow', this.appList);
+              })
+            Button('黑名单')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.appMode === 'deny' ? C_ACC : C_MUT)
+              .backgroundColor(this.appMode === 'deny' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.applyApps('deny', this.appList);
+              })
+          }
+          .width('100%')
+          .margin({ top: 14 })
+          .borderRadius(10)
+          .border({ width: 1, color: C_LINE })
+          .clip(true)
+
+          Text('已选应用')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 6 })
+
+          if (this.appList.length === 0) {
+            Text('尚未选择应用')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else {
+            Column() {
+              ForEach(this.appList, (name: string): void => {
+                Row() {
+                  Text(this.appLabel(name))
+                    .fontSize(12)
+                    .fontColor(C_TXT)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Button('移除')
+                    .height(28)
+                    .fontSize(11)
+                    .fontColor(C_MUT)
+                    .backgroundColor(Color.Transparent)
+                    .borderRadius(8)
+                    .border({ width: 1, color: C_LINE })
+                    .onClick((): void => {
+                      this.removeApp(name);
+                    })
+                }
+                .width('100%')
+                .height(44)
+                .border({ width: { bottom: 1 }, color: C_LINE })
+              }, (name: string): string => name)
+            }
+            .width('100%')
+          }
+
+          Button('＋ 从系统选择器选择应用')
+            .width('100%')
+            .height(42)
+            .margin({ top: 16 })
+            .fontSize(13)
+            .fontColor(C_TXT)
+            .backgroundColor('#182130')
+            .borderRadius(12)
+            .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+            .onClick((): void => {
+              this.onPickApps();
+            })
+
+          Button('保存并应用')
+            .width('100%')
+            .height(42)
+            .margin({ top: 10 })
+            .fontSize(13)
+            .fontColor(C_ACC)
+            .backgroundColor('#16241f')
+            .borderRadius(12)
+            .border({ width: 1, color: '#2c5a47' })
+            .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+            .onClick((): void => {
+              this.applyApps(this.appMode, this.appList);
+            })
+
+          this.smallHint('黑名单：所选应用绕过 VPN；白名单：仅所选应用走 VPN。已连接时保存会自动重连 TUN。')
+          this.smallHint(this.hint)
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  // ---------- 活动连接 ----------
+  @Builder
+  connPage() {
+    Column() {
+      this.pageHead('活动连接', this.state === ConnectionState.CONNECTED ? (this.conns.length + ' 条') : '未连接')
+      Scroll() {
+        Column() {
+          Row({ space: 24 }) {
+            Text('↑ ' + this.upRate)
+              .fontSize(12)
+              .fontColor(C_TXT)
+            Text('↓ ' + this.downRate)
+              .fontSize(12)
+              .fontColor(C_TXT)
+          }
+          .width('100%')
+          .padding({ top: 14 })
+
+          Text('连接')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 6 })
+
+          if (this.state !== ConnectionState.CONNECTED) {
+            Text('连接后显示活动连接')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else if (this.conns.length === 0) {
+            Text('暂无活动连接')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else {
+            Column() {
+              ForEach(this.conns, (c: ConnectionView): void => {
+                Column({ space: 3 }) {
+                  Text(c.host.length > 0 ? c.host : '(unknown)')
+                    .fontSize(12)
+                    .fontColor(C_TXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(c.rule + (c.chain.length > 0 ? ' → ' + c.chain : ''))
+                    .fontSize(10)
+                    .fontColor(C_DIM)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+                .padding({ top: 10, bottom: 10 })
+                .border({ width: { bottom: 1 }, color: C_LINE })
+              }, (c: ConnectionView): string => c.id)
+            }
+            .width('100%')
+          }
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  // ---------- 设置 ----------
+  @Builder
+  setPage() {
+    Column() {
+      this.pageHead('设置', 'ClashHM 0.4.12')
+      Scroll() {
+        Column() {
+          Text('协议栈')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 14, bottom: 8 })
+          Row() {
+            Button('system')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.stack === 'system' ? C_ACC : C_MUT)
+              .backgroundColor(this.stack === 'system' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.onStack('system');
+              })
+            Button('gvisor')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.stack === 'gvisor' ? C_ACC : C_MUT)
+              .backgroundColor(this.stack === 'gvisor' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.onStack('gvisor');
+              })
+            Button('mixed')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.stack === 'mixed' ? C_ACC : C_MUT)
+              .backgroundColor(this.stack === 'mixed' ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+              .onClick((): void => {
+                this.onStack('mixed');
+              })
+          }
+          .width('100%')
+          .borderRadius(10)
+          .border({ width: 1, color: C_LINE })
+          .clip(true)
+          this.smallHint('已连接时切换会自动断开并重连 TUN。')
+
+          Button('导出诊断日志')
+            .width('100%')
+            .height(42)
+            .margin({ top: 20 })
+            .fontSize(13)
+            .fontColor(C_TXT)
+            .backgroundColor('#182130')
+            .borderRadius(12)
+            .enabled(!this.busy)
+            .onClick((): void => {
+              this.onExport();
+            })
+          this.smallHint(this.exportHint)
+
+          Row() {
+            Text('内核')
+              .fontSize(13)
+              .fontColor(C_TXT)
+            Blank()
+            Text('mihomo v1.19.35')
+              .fontSize(11)
+              .fontColor(C_DIM)
+          }
+          .width('100%')
+          .height(48)
+          .border({ width: { bottom: 1 }, color: C_LINE })
+
+          Row() {
+            Text('版本')
+              .fontSize(13)
+              .fontColor(C_TXT)
+            Blank()
+            Text('ClashHM 0.4.12')
+              .fontSize(11)
+              .fontColor(C_DIM)
+          }
+          .width('100%')
+          .height(48)
+          .border({ width: { bottom: 1 }, color: C_LINE })
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
+  @Builder
+  tabBar(index: number, label: string) {
+    Column({ space: 4 }) {
+      Row()
+        .width(18)
+        .height(2)
+        .backgroundColor(this.tabIndex === index ? C_ACC : Color.Transparent)
+      Text(label)
+        .fontSize(10)
+        .fontColor(this.tabIndex === index ? C_ACC : C_DIM)
+    }
+    .justifyContent(FlexAlign.Center)
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    Column() {
+      Tabs({ barPosition: BarPosition.End, index: this.tabIndex }) {
+        TabContent() {
+          this.homePage()
+        }.tabBar(this.tabBar(0, '首页'))
+
+        TabContent() {
+          this.subPage()
+        }.tabBar(this.tabBar(1, '订阅'))
+
+        TabContent() {
+          this.nodePage()
+        }.tabBar(this.tabBar(2, '节点'))
+
+        TabContent() {
+          this.appPage()
+        }.tabBar(this.tabBar(3, '分应用'))
+
+        TabContent() {
+          this.connPage()
+        }.tabBar(this.tabBar(4, '活动'))
+
+        TabContent() {
+          this.setPage()
+        }.tabBar(this.tabBar(5, '设置'))
+      }
+      .barHeight(56)
+      .barBackgroundColor('#0d1219')
+      .divider({ strokeWidth: 1, color: C_LINE })
+      .scrollable(false)
+      .animationDuration(0)
+      .onChange((index: number): void => {
+        this.tabIndex = index;
+      })
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_BG)
   }
 }
