@@ -34,6 +34,20 @@ func applyConfigFile(s *session) error {
 	raw.Secret = s.Secret
 	raw.Tun.Enable = false
 
+	// 订阅配置常常没有 dns 段（mihomo 默认 dns.enable=false）。此时 VPN 会把
+	// 系统 DNS 劫持到 s.DNSHijack（172.19.0.2:53），sing_tun 转交内部 resolver，
+	// 但 DNS 模块没启用 → 无人应答，表现就是应用内 “Failed to resolve the host name”。
+	// 因此这里强制启用 DNS；nameserver 缺省时给纯 IP 的公共解析。
+	if !raw.DNS.Enable {
+		raw.DNS.Enable = true
+		if len(raw.DNS.NameServer) == 0 {
+			raw.DNS.NameServer = []string{"223.5.5.5", "119.29.29.29"}
+		}
+		if len(raw.DNS.DefaultNameserver) == 0 {
+			raw.DNS.DefaultNameserver = []string{"223.5.5.5", "119.29.29.29"}
+		}
+	}
+
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return err

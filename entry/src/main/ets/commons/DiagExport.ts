@@ -17,6 +17,28 @@ export class DiagExport {
     }
   }
 
+  private static appendListing(dir: string, out: string[]): void {
+    try {
+      const names: string[] = fs.listFileSync(dir);
+      names.sort();
+      if (names.length === 0) {
+        out.push('(empty)');
+        return;
+      }
+      for (const name of names) {
+        let size: number = -1;
+        try {
+          size = fs.statSync(`${dir}/${name}`).size;
+        } catch (_e) {
+          size = -1;
+        }
+        out.push(`${name}\t${size}`);
+      }
+    } catch (_e) {
+      out.push('(none)');
+    }
+  }
+
   static buildReport(filesDir: string): string {
     const out: string[] = [];
     out.push('=== ClashHM diagnostic report ===');
@@ -32,6 +54,12 @@ export class DiagExport {
     let command: string = DiagExport.readText(SessionStore.commandPath(filesDir));
     command = command.replace(/"secret"\s*:\s*"[^"]*"/g, '"secret":"***"');
     out.push(command);
+    out.push('');
+    out.push('--- dir: files ---');
+    DiagExport.appendListing(filesDir, out);
+    out.push('');
+    out.push('--- dir: files/config ---');
+    DiagExport.appendListing(`${filesDir}/config`, out);
     out.push('');
     out.push('--- log: ui ---');
     out.push(DiagExport.readText(`${filesDir}/logs/clashhm-ui.log`));

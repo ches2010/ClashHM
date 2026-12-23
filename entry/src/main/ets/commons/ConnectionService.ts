@@ -271,7 +271,7 @@ export class ConnectionService {
       while (Date.now() - startedAt < STOP_TIMEOUT_MS) {
         await ConnectionService.sleep(POLL_INTERVAL_MS);
         const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
-        if (status !== undefined && (status.state === 'stopped' || status.state === 'error')) {
+        if (status !== undefined && (status.state === 'stopped' || status.state === 'error' || status.state === 'stopping')) {
           break;
         }
       }

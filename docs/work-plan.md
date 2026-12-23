@@ -65,9 +65,12 @@
 
 ## 进度跟踪
 
-- [x] P1-1 WS 自动重连（v0.4.3）
-- [x] P1-2 原子替换 + .bak + .bad（v0.4.3）
-- [x] P1-3 validate 后 reload / 失败回滚 / 启动重试（v0.4.3）
-- [x] P1-4 连接耗时打点（v0.4.3）
+- [x] P1-1 WS 自动重连（v0.4.3，真机已验证 18:53:39/18:53:40 `reconnect in 1000ms` → `traffic connected`；退避 1/2/4/8 s 正常）
+- [ ] P1-2 原子替换 + .bak + .bad（v0.4.3 代码已上线；真机未取证：诊断导出未列 config 目录，待 v0.4.4 补清单后复验）
+- [ ] P1-3 validate 后 reload / 失败回滚 / 启动重试（v0.4.3 代码已上线；真机本次无重载、无启动失败，未触发）
+- [x] P1-4 连接耗时打点（v0.4.3，真机 `timing=1632ms` / `total=1933ms`，≤2 s）
+- [ ] P1 追加：v0.4.3 真机新发现（已记入待修）
+  - D-12 连接状态下应用内拉订阅失败：`导入失败：Failed to resolve the host name`（18:52:44）——VPN 开启时 UI 进程 DNS 解析失败
+  - D-13 断开耗时约 8 s：VPN 侧 `publish('stopped')` 未落盘（导出时 vpn-status.json 仍为 `state=stopping`），UI 等到 `STOP_TIMEOUT_MS=8000` 超时
 - [ ] P2-1 … P2-9
 - [ ] P3-1 … P3-5

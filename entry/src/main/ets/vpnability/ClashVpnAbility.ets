@@ -239,8 +239,14 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
 
   private async finishStop(): Promise<void> {
     try {
-      await this.releaseResources();
+      // 扩展进程销毁前必须把 stopped 落盘，否则 UI 一直等到 STOP_TIMEOUT_MS。
+      // 先同步停内核 → 写状态 → 再异步销毁连接。
+      try {
+        CoreBridge.stopVpn();
+      } catch (_e) {
+      }
       this.publish('stopped', '', 'stopped');
+      await this.releaseResources();
     } catch (err) {
       this.publish('error', ClashVpnAbility.describe(err), 'stopped');
     } finally {
