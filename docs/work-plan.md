@@ -69,8 +69,43 @@
 - [ ] P1-2 原子替换 + .bak + .bad（v0.4.3 代码已上线；真机未取证：诊断导出未列 config 目录，待 v0.4.4 补清单后复验）
 - [ ] P1-3 validate 后 reload / 失败回滚 / 启动重试（v0.4.3 代码已上线；真机本次无重载、无启动失败，未触发）
 - [x] P1-4 连接耗时打点（v0.4.3，真机 `timing=1632ms` / `total=1933ms`，≤2 s）
-- [ ] P1 追加：v0.4.3 真机新发现（已记入待修）
-  - D-12 连接状态下应用内拉订阅失败：`导入失败：Failed to resolve the host name`（18:52:44）——VPN 开启时 UI 进程 DNS 解析失败
-  - D-13 断开耗时约 8 s：VPN 侧 `publish('stopped')` 未落盘（导出时 vpn-status.json 仍为 `state=stopping`），UI 等到 `STOP_TIMEOUT_MS=8000` 超时
+- [x] P1-5 **D-12** 内核 DNS 强制启用（v0.4.4）：`native/bridge/hub.go` 在配置未启用 dns 时强制 `raw.DNS.Enable=true` 并给纯 IP nameserver（223.5.5.5 / 119.29.29.29）。根因：订阅 YAML 无 `dns:` 段 → mihomo 默认 dns.enable=false → VPN 把系统 DNS 劫持到 172.19.0.2:53 后无人应答。**真机待复验**
+- [x] P1-6 **D-13** 断开秒完成（v0.4.4）：`ClashVpnAbility.finishStop()` 先 `CoreBridge.stopVpn()` → `publish('stopped')` → 再 `releaseResources()`；`ConnectionService.disconnect()` 把 `state=stopping` 也视为终止状态，不再等 `STOP_TIMEOUT_MS=8000`。**真机待复验**
+- [x] P1-7 诊断导出补目录清单（v0.4.4）：`DiagExport.buildReport()` 增加 `--- dir: files ---` 与 `--- dir: files/config ---`（文件名 + 字节数），用于 D-02 的 `.bak` / `.bad` / `.staging` 取证
+- [x] 版本号补齐（v0.4.4）：`AppScope/app.json5` versionName 0.4.4 / versionCode 1000004（此前一直是 0.1.0）
+- [x] v0.4.4 真机回归（日志 1797996081228，12-23 03:18–03:21 会话）
+  - [x] D-13 已验证：03:21:00.73 VPN onDestroy → 03:21:01.05 `disconnected`（≈0.3 s），导出时 vpn-status.json 为 `state=stopped`（原为 stopping + 8 s 超时）
+  - [x] P1-2 已验证：`--- dir: files/config ---` 出现 `runtime.yaml` 129771 与 `runtime.yaml.bak` 129771
+  - [ ] P1-3 仍未触发：本次无重载/无启动失败（`validateConfig` 分支仍待真机）
+  - [ ] D-12 未修复：VPN 开启时仍 `导入失败：Failed to resolve the host name`（03:19:53 / 03:20:16 / 03:20:28 三次）；断开后同一 URL 返回 HTTP 404 → 说明联网恢复、故障仅在 VPN 开启时
+  - [ ] D-09 回归样本：03:19:18 connect → 03:19:41 CONNECTED，total=22539 ms（`startVpnExtensionAbility` 阻塞 22.2 s；疑似新装后首次 VPN 授权弹窗等待，待分段打点确认）
+- [x] v0.4.5 诊断增强（commit 15b10e5，Release v0.4.5，HAP 88,400,882 B）
+  - `CoreLogMonitor.ts`：WS 订阅控制器 `/logs?level=debug`，按关键字（DNS/error/timeout/dial/reject）落 DiagLog 标签 `CORE`，连接后自动订阅、断开停
+  - `ClashApi.dnsQuery()`：连接成功后自动 `GET /dns/query?name=www.example.com&type=A` 并写日志（DNS 未启用时内核会回 "DNS section is disabled"），用二分法区分「内核解析」与「TUN 劫持」两段
+  - `ConnectionService`：`startVpnExtensionAbility calling at timing=…` 分段打点，定位 D-09 的 22 s 阻塞点
+  - `hub.go`：注入 DNS 时同步设 `EnhancedMode = fake-ip`、`FakeIPRange = 198.18.0.1/16`（与 ArkClash 已验证做法一致）
+  - 修复 CI 编译错误：`ClashApi.dnsQuery` 必须用 `http.RequestMethod.GET`（run #30 失败 → #31/#32 通过）
+- [x] v0.4.5 真机验证（日志 1798007637981，12-23 06:18–06:34 会话）——**定位到 D-12 根因**
+  - 连接耗时：`startVpnExtensionAbility calling at timing=36ms` → `returned timing=47ms` → `CONNECTED total=348ms`（分段打点生效；v0.4.4 那次 22 s 确为首次 VPN 授权弹窗等待，排除后时延 348 ms 达标）
+  - CORE 日志 196 行：110 次 `route ip+net: netlinkrib: permission denied`
+    - `[UDP] dial DIRECT (match GeoIP/cn) 172.19.0.1 → 114.114.114.114:53 / 223.5.5.5:53` 失败（DNS 上游全部挂）
+    - `[TCP]/[UDP] dial PROXY (match Match/) → …:443 error: context deadline exceeded`（32 次）
+    - `[DNS] resolve doh.pub … from udp://…` 全部因 UDP DIRECT 失败而无法解析
+  - **根因**：鸿蒙禁用 netlink → mihomo `component/loopback/detector.go` 的 `CheckPacketConn` 调 `iface.IsLocalIp` → `net.Interfaces()` 报 permission denied → 所有 DIRECT UDP（含 DNS 上游）拨号在起跑前就失败；同时出站 socket 会再次进入 TUN
+  - D-12 判定：**已定位，v0.4.6 修复**（不是 `dns.enable` 开关问题）
+- [x] v0.4.6 根因修复（commit a5a0a89，Release v0.4.6，HAP 88,404,050 B）
+  - 新增 `native/bridge/ohos_net.go`：
+    - `//go:linkname disableLoopBackDetector` 关闭 loopback 检测（与 CMFA / ArkClash 一致）
+    - cgo 调 `OH_NetConn_GetDefaultNet` + `OH_NetConn_BindSocket`（`-lnet_connection`，`__has_include` 兼容头）把每个出站 socket 绑定到默认物理网络，避免回环进 TUN
+  - `scripts/ci/build-core-ci.sh`：ldflags 增加 `-checklinkname=0`
+  - 版本号 0.4.6 / 1000006；CI run #33（main）+ #34（tag v0.4.6）绿
+- [x] v0.4.6 真机验证（日志 1798017312465，12-23 09:12–09:15 会话）→ **D-12 关闭**
+  - `netlinkrib` / `permission denied` / `dial DIRECT` 报错：**110 次 → 0 次**
+  - DNS 全链路可用：`[DNS] hijack udp:172.19.0.2:53 from 172.19.0.1:…`（105 次）、`[DNS] resolve … from https://doh.pub:443/dns-query / tls://223.5.5.5:853` 成功返回 IP、大量 `cache hit`
+  - 连接状态下订阅导入成功：09:14:00 `saved active profile bytes=116358` / `normalized profile lines: 49`（09:13:11 第一次失败是 `dial PROXY → raw.githubusercontent.com:443 context deadline exceeded`，切到 global 模式后成功）
+  - **P1-3 正分支已验证**：09:14:01 VPN `validateConfig ok=true` → `config reloaded`（重载走通，失败回滚分支仍未触发）
+  - 残余：2 次 `dial PROXY … context deadline exceeded`（cube-model.cubeagent.app、raw.githubusercontent.com，均在切 global 前，疑为所选节点超时，非系统缺陷）
+- [ ] 待验证（P1 遗留）：坏配置注入 → `validateConfig ok=false` → `runtime.yaml rolled back from .bak` 且连接不断
+- [ ] 下一步：进入 **P2（v0.5.0）**（协议栈切换 → 分应用 → 断线恢复 → 订阅补齐 → 测速/规则/日志流 → 深色主题 → 卡片补测）
 - [ ] P2-1 … P2-9
 - [ ] P3-1 … P3-5

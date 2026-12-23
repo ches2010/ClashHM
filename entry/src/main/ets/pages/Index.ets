@@ -8,6 +8,7 @@ import { ConfigService } from '../commons/ConfigService';
 import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/ClashApi';
 import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
 import { mediaquery } from '@kit.ArkUI';
+import { AppSettings, AppSettingsData, TunStack } from '../commons/AppSettings';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
 
@@ -33,6 +34,7 @@ struct Index {
   @State conns: ConnectionView[] = [];
   private connTimer: number = -1;
   @State isWide: boolean = false;
+  @State stack: TunStack = 'system';
   private wideListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear(): void {
@@ -45,6 +47,7 @@ struct Index {
       this.isWide = result.matches;
     });
     ConnectionService.init(ctx);
+    this.stack = AppSettings.read(ctx.filesDir).stack;
     ConnectionService.onChange((snapshot: ConnectionSnapshot): void => {
       this.state = snapshot.state;
       this.detail = snapshot.error;
@@ -92,6 +95,34 @@ struct Index {
       ConnectionService.disconnect().then(done).catch(done);
     } else {
       ConnectionService.connect().then(done).catch(done);
+    }
+  }
+
+  private onStack(stack: TunStack): void {
+    if (this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const cur: AppSettingsData = AppSettings.read(ctx.filesDir);
+    if (cur.stack === stack) {
+      return;
+    }
+    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu });
+    this.stack = stack;
+    if (this.state === ConnectionState.CONNECTED) {
+      this.busy = true;
+      this.hint = '协议栈已切换为 ' + stack + '，正在重连 TUN...';
+      ConnectionService.disconnect().then((): void => {
+        ConnectionService.connect().then((): void => {
+          this.busy = false;
+        }).catch((): void => {
+          this.busy = false;
+        });
+      }).catch((): void => {
+        this.busy = false;
+      });
+    } else {
+      this.hint = '协议栈已设为 ' + stack + '（下次连接生效）';
     }
   }
 
@@ -321,6 +352,39 @@ struct Index {
   }
 
   @Builder
+  stackSection() {
+    Divider()
+    Text('协议栈')
+      .fontSize(16)
+    Row({ space: 10 }) {
+      Button('system' + (this.stack === 'system' ? ' ✓' : ''))
+        .width(108)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.onStack('system');
+        })
+      Button('gvisor' + (this.stack === 'gvisor' ? ' ✓' : ''))
+        .width(108)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.onStack('gvisor');
+        })
+      Button('mixed' + (this.stack === 'mixed' ? ' ✓' : ''))
+        .width(108)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.onStack('mixed');
+        })
+    }
+    Text('已连接时切换会自动断开并重连 TUN；未连接时下次连接生效')
+      .fontSize(11)
+      .opacity(0.6)
+  }
+
+  @Builder
   subscriptionSection() {
     Divider()
     Text('订阅')
@@ -464,6 +528,7 @@ struct Index {
         Row({ space: 16 }) {
           Column({ space: 12 }) {
             this.headerSection()
+            this.stackSection()
             this.subscriptionSection()
           }
           .width('46%')
@@ -483,6 +548,7 @@ struct Index {
       } else {
         Column({ space: 12 }) {
           this.headerSection()
+          this.stackSection()
           this.subscriptionSection()
           this.proxySection()
           this.groupsSection()

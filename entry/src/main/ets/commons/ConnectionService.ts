@@ -12,6 +12,7 @@ import { GeoAssets } from './GeoAssets';
 import { CoreLogMonitor } from './CoreLogMonitor';
 import { ClashApi } from './ClashApi';
 import { WidgetService } from './WidgetService';
+import { AppSettings, AppSettingsData } from './AppSettings';
 
 const DOMAIN: number = 0xF1C2;
 const TAG: string = 'ClashHM-Conn';
@@ -116,13 +117,15 @@ export class ConnectionService {
     DiagLog.info('CONN', 'connect requested');
     ConnectionService.setState(ConnectionState.CONNECTING, '');
 
+    const settings: AppSettingsData = AppSettings.read(filesDir);
+    DiagLog.info('CONN', 'session settings stack=' + settings.stack + ' mtu=' + settings.mtu);
     const command: VpnCommand = {
       version: 1,
       sessionId: sessionId,
       action: 'start',
       requestedAt: Date.now(),
-      stack: 'system',
-      mtu: 1400,
+      stack: settings.stack,
+      mtu: settings.mtu,
       ipv6: true,
       controllerPort: 9090,
       secret: secret,
