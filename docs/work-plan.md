@@ -106,6 +106,18 @@
   - **P1-3 正分支已验证**：09:14:01 VPN `validateConfig ok=true` → `config reloaded`（重载走通，失败回滚分支仍未触发）
   - 残余：2 次 `dial PROXY … context deadline exceeded`（cube-model.cubeagent.app、raw.githubusercontent.com，均在切 global 前，疑为所选节点超时，非系统缺陷）
 - [ ] 待验证（P1 遗留）：坏配置注入 → `validateConfig ok=false` → `runtime.yaml rolled back from .bak` 且连接不断
-- [ ] 下一步：进入 **P2（v0.5.0）**（协议栈切换 → 分应用 → 断线恢复 → 订阅补齐 → 测速/规则/日志流 → 深色主题 → 卡片补测）
+- [x] **P2-2 协议栈切换**（v0.4.7，commit 5e0c2c1，Release v0.4.7 / HAP 88,419,282 B）
+  - 新增 `commons/AppSettings.ts`：`filesDir/settings.json`（tmp+rename 原子写），字段 `stack`（system/gvisor/mixed）+ `mtu`（1280–1500）
+  - `ConnectionService.connect()` 从设置读 `stack/mtu` 写入 `vpn-command.json`，日志 `CONN session settings stack=… mtu=…`
+  - `Index.ets` 新增「协议栈」区块（三分段按钮 + 当前值 ✓）；已连接时切换自动 `disconnect → connect` 重建 TUN，未连接时下次连接生效
+  - 内核侧无需改动：`session.go` 已校验 stack ∈ {system,gvisor,mixed}，`tun.go` 用 `StackTypeMapping`（gvisor/system/mixed 键名一致），CI `-tags with_gvisor` 已含 gVisor
+  - 真机待测：切 system/gvisor/mixed 后连接、页面访问、日志确认 `TUN … ip stack: …`
+- [ ] P2-1 分应用代理（下一步）
+- [ ] P2-3 断线自动恢复
+- [ ] P2-6 订阅补齐（本地 YAML / base64 / 自动更新）
+- [ ] P2-5 测速完善
+- [ ] P2-7 规则页 / 关闭连接 / 日志流
+- [ ] P2-8 深色主题
+- [ ] P2-9 卡片 / 实况窗补测
 - [ ] P2-1 … P2-9
 - [ ] P3-1 … P3-5

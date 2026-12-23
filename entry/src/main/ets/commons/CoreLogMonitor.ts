@@ -3,6 +3,11 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { SessionStore, VpnCommand } from './SessionStore';
 import { DiagLog } from './DiagLog';
 
+interface CoreLogEntry {
+  type?: string;
+  payload?: string;
+}
+
 /**
  * 订阅 mihomo 控制器的 /logs?level=debug（WS），只把关键行落到 DiagLog（标签 CORE）：
  * DNS 劫持/解析、报错、超时、拒绝。用于诊断“连接后解析失败”“流量不进内核”等问题。
@@ -16,7 +21,7 @@ export class CoreLogMonitor {
   private static kept: number = 0;
 
   private static readonly KEYWORDS: string[] = [
-    'DNS', 'dns', 'error', 'Error', 'timeout', 'Timeout', 'failed', 'reject', 'dial'
+    'error', 'Error', 'timeout', 'Timeout', 'failed', 'reject'
   ];
 
   private static describe(err: BusinessError): string {
@@ -55,22 +60,39 @@ export class CoreLogMonitor {
       }
       try {
         const text: string = value as string;
-        let hit: boolean = false;
-        for (const k of CoreLogMonitor.KEYWORDS) {
-          if (text.indexOf(k) >= 0) {
-            hit = true;
-            break;
+        let typ: string = '';
+        let payload: string = text;
+        try {
+          const entry: CoreLogEntry = JSON.parse(text) as CoreLogEntry;
+          if (entry.type !== undefined) {
+            typ = entry.type;
+          }
+          if (entry.payload !== undefined) {
+            payload = entry.payload;
+          }
+        } catch (_e) {
+        }
+        let keep: boolean = typ === 'warning' || typ === 'error' || typ === 'fatal';
+        if (!keep && payload.indexOf('hijack') >= 0) {
+          keep = true;
+        }
+        if (!keep) {
+          for (const k of CoreLogMonitor.KEYWORDS) {
+            if (payload.indexOf(k) >= 0) {
+              keep = true;
+              break;
+            }
           }
         }
-        if (!hit || CoreLogMonitor.kept > 400) {
+        if (!keep || CoreLogMonitor.kept >= 400) {
           return;
         }
         CoreLogMonitor.kept = CoreLogMonitor.kept + 1;
-        let line: string = text;
+        let line: string = payload;
         if (line.length > 300) {
           line = line.substring(0, 300);
         }
-        DiagLog.info('CORE', line);
+        DiagLog.info('CORE', (typ.length > 0 ? '[' + typ + '] ' : '') + line);
       } catch (_e) {
       }
     });

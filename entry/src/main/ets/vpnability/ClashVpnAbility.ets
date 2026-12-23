@@ -70,15 +70,29 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       DiagLog.info('VPN', 'TUN created fd=' + fd + ' mtu=' + command.mtu);
 
       this.publish('starting', '', 'core');
+      DiagLog.info('VPN', 'core start request stack=' + command.stack + ' mtu=' + command.mtu);
       let code: number = CoreBridge.startVpn(command, fd);
-      if (code !== CoreCode.OK) {
+      if (code === CoreCode.TUN_FAILED) {
+        // 鸿蒙 VPN fd 刚创建时偶发 unix.Fstat(..) permission denied，稍等重试同一 fd 即可
+        const waits: number[] = [200, 400, 800];
+        for (let attempt: number = 0; attempt < waits.length && code === CoreCode.TUN_FAILED; attempt++) {
+          DiagLog.warn('VPN', 'start tun failed code=4, retry in ' + waits[attempt] + 'ms');
+          await new Promise<void>((resolve: () => void): void => {
+            setTimeout((): void => {
+              resolve();
+            }, waits[attempt]);
+          });
+          code = CoreBridge.startVpn(command, fd);
+        }
+      }
+      if (code === CoreCode.CONFIG_FAILED) {
         let firstDetail: string = '';
         try {
           firstDetail = CoreBridge.lastError();
         } catch (_e) {
           firstDetail = '';
         }
-        DiagLog.error('VPN', 'start failed code=' + code + ' ' + firstDetail);
+        DiagLog.error('VPN', 'start failed code=3 (config) ' + firstDetail);
         if (ConfigService.rollbackRuntime(this.context.filesDir)) {
           DiagLog.warn('VPN', 'retry after rollback');
           code = CoreBridge.startVpn(command, fd);
