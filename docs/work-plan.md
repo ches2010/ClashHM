@@ -112,6 +112,22 @@
   - `Index.ets` 新增「协议栈」区块（三分段按钮 + 当前值 ✓）；已连接时切换自动 `disconnect → connect` 重建 TUN，未连接时下次连接生效
   - 内核侧无需改动：`session.go` 已校验 stack ∈ {system,gvisor,mixed}，`tun.go` 用 `StackTypeMapping`（gvisor/system/mixed 键名一致），CI `-tags with_gvisor` 已含 gVisor
   - 真机待测：切 system/gvisor/mixed 后连接、页面访问、日志确认 `TUN … ip stack: …`
+- [x] v0.4.7 真机回归（日志 1798020881858，12-23 10:11–10:14 会话）——切协议栈/重连暴露 2 个问题
+  - 现象：6 次 `core started` 中 3 次伴随 `E/VPN start failed code=4 start tun: unix.Fstat(34,...) failed: permission denied`；随后 `rolled back from .bak` + 重试成功
+  - 问题①（D-14）：TUN fd 刚创建时偶发 `Fstat permission denied`（code 4）；原逻辑对 code 4 也回滚配置并生成 `.bad`，属误判（配置没坏）
+  - 问题②：CORE 日志过吵（`[DNS]` debug 行占满 64KB 轮转），把 CONN 的 `session settings stack=…` 等关键行挤掉了 → 协议栈切换无法从日志取证
+  - `settings.json` 出现（29B）；末段 `SET saved stack=system mtu=1400` 说明 UI 设置写入正常；`vpn-command.json` 曾为 `stack=gvisor`
+- [x] v0.4.8 修复（commit 425c0d2，Release v0.4.8，HAP 88,422,887 B）
+  - `ClashVpnAbility.start()`：`code=4` 时同一 fd 重试 3 次（200/400/800ms）**不回滚配置**；仅 `code=3`（配置失败）才 `rollbackRuntime`；新增日志 `core start request stack=… mtu=…`
+  - `CoreLogMonitor`：只保留 warning/error/fatal + 含 `hijack` 的行（debug 行过滤），避免轮转吃掉 CONN 行
+  - `DiagExport`：新增 `--- settings.json ---` 段
+  - CI run #37（main）+ #38（tag）绿
+- [x] v0.4.8 真机验证（日志 1798022707777，12-23 10:43–10:45 会话）→ **T03 通过 / D-14 关闭**
+  - 三种协议栈依次切换连接，日志：`core start request stack=gvisor`→`CONNECTED total=2002ms`；`stack=mixed`→`total=717ms`；`stack=system`→`total=645ms`
+  - D-14 重试生效：gvisor 那次出现 `start tun failed code=4, retry in 200ms` → `core started, running`（无感成功）
+  - 本次会话无 `rolled back from .bak` 误回滚（3 条 rolled back 属 v0.4.7 旧会话 10:11–10:13；`runtime.yaml.bad` 是旧版遗留文件）
+  - 每个协议栈连接后 `API dns query ok`（共 6 条，含重复展列）→ 内核 DNS 均正常；`netlinkrib` 0 次
+  - 备注：连接前两次订阅导入 `Operation timeout`（未连 VPN 时直连 raw.githubusercontent.com 被墙，属网络环境；第三次成功）
 - [ ] P2-1 分应用代理（下一步）
 - [ ] P2-3 断线自动恢复
 - [ ] P2-6 订阅补齐（本地 YAML / base64 / 自动更新）

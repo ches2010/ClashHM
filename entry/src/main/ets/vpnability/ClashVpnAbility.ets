@@ -5,6 +5,7 @@ import { SessionStore, VpnCommand, VpnState, VpnStatus } from '../commons/Sessio
 import { CoreBridge, CoreCode } from '../commons/CoreBridge';
 import { DiagLog } from '../commons/DiagLog';
 import { ConfigService } from '../commons/ConfigService';
+import { AppSettings, AppSettingsData } from '../commons/AppSettings';
 
 const DOMAIN: number = 0xF1C4;
 const TAG: string = 'ClashHM-Vpn';
@@ -151,6 +152,15 @@ export default class ClashVpnAbility extends VpnExtensionAbility {
       isIPv4Accepted: true,
       isIPv6Accepted: command.ipv6
     };
+    // 分应用代理：白名单 → trustedApplications；黑名单 → blockedApplications
+    const settings: AppSettingsData = AppSettings.read(this.context.filesDir);
+    if (settings.appMode === 'allow' && settings.appList.length > 0) {
+      config.trustedApplications = settings.appList;
+      DiagLog.info('VPN', 'app access: whitelist count=' + settings.appList.length);
+    } else if (settings.appMode === 'deny' && settings.appList.length > 0) {
+      config.blockedApplications = settings.appList;
+      DiagLog.info('VPN', 'app access: blacklist count=' + settings.appList.length);
+    }
     return config;
   }
 

@@ -8,7 +8,7 @@ import { ConfigService } from '../commons/ConfigService';
 import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/ClashApi';
 import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
 import { mediaquery } from '@kit.ArkUI';
-import { AppSettings, AppSettingsData, TunStack } from '../commons/AppSettings';
+import { AppSettings, AppSettingsData, TunStack, AppAccessMode } from '../commons/AppSettings';
 
 const TEST_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
 
@@ -35,6 +35,8 @@ struct Index {
   private connTimer: number = -1;
   @State isWide: boolean = false;
   @State stack: TunStack = 'system';
+  @State appMode: AppAccessMode = 'off';
+  @State appListText: string = '';
   private wideListener: mediaquery.MediaQueryListener | null = null;
 
   aboutToAppear(): void {
@@ -47,7 +49,10 @@ struct Index {
       this.isWide = result.matches;
     });
     ConnectionService.init(ctx);
-    this.stack = AppSettings.read(ctx.filesDir).stack;
+    const saved: AppSettingsData = AppSettings.read(ctx.filesDir);
+    this.stack = saved.stack;
+    this.appMode = saved.appMode;
+    this.appListText = saved.appList.join(',');
     ConnectionService.onChange((snapshot: ConnectionSnapshot): void => {
       this.state = snapshot.state;
       this.detail = snapshot.error;
@@ -107,7 +112,7 @@ struct Index {
     if (cur.stack === stack) {
       return;
     }
-    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu });
+    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList });
     this.stack = stack;
     if (this.state === ConnectionState.CONNECTED) {
       this.busy = true;
@@ -123,6 +128,41 @@ struct Index {
       });
     } else {
       this.hint = '协议栈已设为 ' + stack + '（下次连接生效）';
+    }
+  }
+
+  private applyApps(mode: AppAccessMode, listText: string): void {
+    if (this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const cur: AppSettingsData = AppSettings.read(ctx.filesDir);
+    const list: string[] = AppSettings.parseList(listText);
+    if (mode === 'allow' && list.length === 0) {
+      this.hint = '白名单模式至少填写一个合法包名';
+      return;
+    }
+    const changed: boolean = cur.appMode !== mode || cur.appList.join(',') !== list.join(',');
+    if (!changed) {
+      return;
+    }
+    AppSettings.write(ctx.filesDir, { stack: cur.stack, mtu: cur.mtu, appMode: mode, appList: list });
+    this.appMode = mode;
+    this.appListText = list.join(',');
+    if (this.state === ConnectionState.CONNECTED) {
+      this.busy = true;
+      this.hint = '分应用设置已保存，正在重连...';
+      ConnectionService.disconnect().then((): void => {
+        ConnectionService.connect().then((): void => {
+          this.busy = false;
+        }).catch((): void => {
+          this.busy = false;
+        });
+      }).catch((): void => {
+        this.busy = false;
+      });
+    } else {
+      this.hint = '分应用设置已保存（下次连接生效）';
     }
   }
 
@@ -385,6 +425,50 @@ struct Index {
   }
 
   @Builder
+  appsSection() {
+    Divider()
+    Text('分应用代理')
+      .fontSize(16)
+    Row({ space: 10 }) {
+      Button('关闭' + (this.appMode === 'off' ? ' ✓' : ''))
+        .width(100)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.applyApps('off', this.appListText);
+        })
+      Button('白名单' + (this.appMode === 'allow' ? ' ✓' : ''))
+        .width(100)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.applyApps('allow', this.appListText);
+        })
+      Button('黑名单' + (this.appMode === 'deny' ? ' ✓' : ''))
+        .width(100)
+        .fontSize(13)
+        .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+        .onClick((): void => {
+          this.applyApps('deny', this.appListText);
+        })
+    }
+    TextInput({ placeholder: '应用包名，逗号分隔，如 com.tencent.mm', text: this.appListText })
+      .width('100%')
+      .onChange((value: string): void => {
+        this.appListText = value;
+      })
+    Button('保存分应用设置')
+      .width('100%')
+      .enabled(!this.busy && this.state !== ConnectionState.CONNECTING)
+      .onClick((): void => {
+        this.applyApps(this.appMode, this.appListText);
+      })
+    Text('白名单：仅所选应用走 VPN；黑名单：所选应用绕过 VPN。保存后若已连接会自动重连。')
+      .fontSize(11)
+      .opacity(0.6)
+  }
+
+  @Builder
   subscriptionSection() {
     Divider()
     Text('订阅')
@@ -529,6 +613,7 @@ struct Index {
           Column({ space: 12 }) {
             this.headerSection()
             this.stackSection()
+            this.appsSection()
             this.subscriptionSection()
           }
           .width('46%')
@@ -549,6 +634,7 @@ struct Index {
         Column({ space: 12 }) {
           this.headerSection()
           this.stackSection()
+          this.appsSection()
           this.subscriptionSection()
           this.proxySection()
           this.groupsSection()
