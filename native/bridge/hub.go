@@ -40,6 +40,10 @@ func applyConfigFile(s *session) error {
 	// 因此这里强制启用 DNS；nameserver 缺省时给纯 IP 的公共解析。
 	if !raw.DNS.Enable {
 		raw.DNS.Enable = true
+		raw.DNS.EnhancedMode = mconst.DNSFakeIP
+		if raw.DNS.FakeIPRange == "" {
+			raw.DNS.FakeIPRange = "198.18.0.1/16"
+		}
 		if len(raw.DNS.NameServer) == 0 {
 			raw.DNS.NameServer = []string{"223.5.5.5", "119.29.29.29"}
 		}

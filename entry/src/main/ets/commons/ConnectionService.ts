@@ -9,6 +9,8 @@ import { BackgroundKeepAlive } from './BackgroundKeepAlive';
 import { DiagLog } from './DiagLog';
 import { ConfigService } from './ConfigService';
 import { GeoAssets } from './GeoAssets';
+import { CoreLogMonitor } from './CoreLogMonitor';
+import { ClashApi } from './ClashApi';
 import { WidgetService } from './WidgetService';
 
 const DOMAIN: number = 0xF1C2;
@@ -161,6 +163,7 @@ export class ConnectionService {
         hilog.warn(DOMAIN, TAG, 'keepalive start failed: %{public}s', ConnectionService.describe(err as BusinessError));
       }
 
+      DiagLog.info('CONN', 'startVpnExtensionAbility calling at timing=' + (Date.now() - t0) + 'ms');
       try {
         await vpnExtension.startVpnExtensionAbility(ConnectionService.vpnWant());
         DiagLog.info('CONN', 'startVpnExtensionAbility returned, timing=' + (Date.now() - t0) + 'ms');
@@ -179,6 +182,17 @@ export class ConnectionService {
           if (status.state === 'running') {
             DiagLog.info('CONN', 'status running -> CONNECTED, total=' + (Date.now() - t0) + 'ms');
             ConnectionService.setState(ConnectionState.CONNECTED, '');
+            CoreLogMonitor.start(filesDir);
+            ClashApi.configureFromFiles(filesDir);
+            ClashApi.dnsQuery('www.example.com').then((r: string): void => {
+              let s: string = r;
+              if (s.length > 240) {
+                s = s.substring(0, 240);
+              }
+              DiagLog.info('API', 'dns query ok: ' + s);
+            }).catch((err: BusinessError): void => {
+              DiagLog.warn('API', 'dns query failed: ' + err.message);
+            });
             return true;
           }
           if (status.state === 'error') {
@@ -255,6 +269,7 @@ export class ConnectionService {
       return;
     }
     const filesDir: string = ctx.filesDir;
+    CoreLogMonitor.stop();
     try {
       const current: VpnCommand | undefined = SessionStore.readCommand(filesDir);
       if (current !== undefined && current.sessionId.length > 0) {

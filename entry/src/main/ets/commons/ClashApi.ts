@@ -78,6 +78,12 @@ export class ClashApi {
     ClashApi.secret = secret;
   }
 
+  /** 诊断用：让内核解析一个域名，返回控制器 JSON（DNS 未启用时报 "DNS section is disabled"） */
+  static async dnsQuery(name: string): Promise<string> {
+    const path: string = '/dns/query?name=' + encodeURIComponent(name) + '&type=A';
+    return await ClashApi.request('GET', path);
+  }
+
   static configureFromFiles(filesDir: string): boolean {
     const cmd: VpnCommand | undefined = SessionStore.readCommand(filesDir);
     if (cmd === undefined || cmd.secret.length === 0) {
