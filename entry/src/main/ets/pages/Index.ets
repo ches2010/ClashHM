@@ -46,7 +46,7 @@ struct Index {
   @State appMode: AppAccessMode = 'off';
   @State appList: string[] = [];
   @State appLabels: Record<string, string> = {};
-  @State tabIndex: number = 0;
+  @State activeTab: number = 0;
   @State mode: string = 'rule';
   private connTimer: number = -1;
 
@@ -1046,10 +1046,10 @@ struct Index {
       Row()
         .width(18)
         .height(2)
-        .backgroundColor(this.tabIndex === index ? C_ACC : Color.Transparent)
+        .backgroundColor(this.activeTab === index ? C_ACC : Color.Transparent)
       Text(label)
         .fontSize(10)
-        .fontColor(this.tabIndex === index ? C_ACC : C_DIM)
+        .fontColor(this.activeTab === index ? C_ACC : C_DIM)
     }
     .justifyContent(FlexAlign.Center)
     .width('100%')
@@ -1058,7 +1058,7 @@ struct Index {
 
   build() {
     Column() {
-      Tabs({ barPosition: BarPosition.End, index: this.tabIndex }) {
+      Tabs({ barPosition: BarPosition.End, index: this.activeTab }) {
         TabContent() {
           this.homePage()
         }.tabBar(this.tabBar(0, '首页'))
@@ -1089,7 +1089,7 @@ struct Index {
       .scrollable(false)
       .animationDuration(0)
       .onChange((index: number): void => {
-        this.tabIndex = index;
+        this.activeTab = index;
       })
       .layoutWeight(1)
     }
