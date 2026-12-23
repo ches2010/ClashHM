@@ -24,6 +24,9 @@ export const VPN_ABILITY: string = 'ClashVpnAbility';
 const POLL_INTERVAL_MS: number = 300;
 const START_TIMEOUT_MS: number = 20000;
 const STOP_TIMEOUT_MS: number = 8000;
+const HEALTH_INTERVAL_MS: number = 10000;
+const HEALTH_FAIL_LIMIT: number = 2;
+const AUTO_RETRY_DELAYS: number[] = [2000, 4000, 8000];
 
 export enum ConnectionState {
   IDLE = 'IDLE',
@@ -49,6 +52,11 @@ export class ConnectionService {
   private static sessionId: string = '';
   private static context: common.UIAbilityContext | null = null;
   private static listeners: Array<(snapshot: ConnectionSnapshot) => void> = [];
+  private static healthTimer: number = -1;
+  private static recoverTimer: number = -1;
+  private static healthFails: number = 0;
+  private static autoAttempt: number = 0;
+  private static recovering: boolean = false;
 
   static init(context: common.UIAbilityContext): void {
     ConnectionService.context = context;
@@ -186,6 +194,10 @@ export class ConnectionService {
             DiagLog.info('CONN', 'status running -> CONNECTED, total=' + (Date.now() - t0) + 'ms');
             ConnectionService.setState(ConnectionState.CONNECTED, '');
             CoreLogMonitor.start(filesDir);
+            ConnectionService.recovering = false;
+            ConnectionService.autoAttempt = 0;
+            ConnectionService.healthFails = 0;
+            ConnectionService.startHealth();
             ClashApi.configureFromFiles(filesDir);
             ClashApi.dnsQuery('www.example.com').then((r: string): void => {
               let s: string = r;
@@ -234,6 +246,102 @@ export class ConnectionService {
     }
   }
 
+  private static startHealth(): void {
+    ConnectionService.stopHealth();
+    ConnectionService.healthTimer = setInterval((): void => {
+      ConnectionService.healthTick().then((): void => {
+      }).catch((): void => {
+      });
+    }, HEALTH_INTERVAL_MS);
+    DiagLog.info('HEALTH', 'health monitor started interval=' + HEALTH_INTERVAL_MS + 'ms');
+  }
+
+  private static stopHealth(): void {
+    if (ConnectionService.healthTimer >= 0) {
+      clearInterval(ConnectionService.healthTimer);
+      ConnectionService.healthTimer = -1;
+    }
+    if (ConnectionService.recoverTimer >= 0) {
+      clearTimeout(ConnectionService.recoverTimer);
+      ConnectionService.recoverTimer = -1;
+    }
+  }
+
+  /** 每 10s 核验：vpn-status 必须是本会话的 running，且控制器 /version 可达 */
+  private static async healthTick(): Promise<void> {
+    if (ConnectionService.recovering) {
+      return;
+    }
+    const ctx: common.UIAbilityContext | null = ConnectionService.context;
+    if (ctx === null || ConnectionService.state !== ConnectionState.CONNECTED) {
+      return;
+    }
+    const filesDir: string = ctx.filesDir;
+    const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
+    let healthy: boolean = false;
+    if (status !== undefined && status.sessionId === ConnectionService.sessionId && status.state === 'running') {
+      try {
+        ClashApi.configureFromFiles(filesDir);
+        await ClashApi.version();
+        healthy = true;
+      } catch (_e) {
+        healthy = false;
+      }
+    }
+    if (healthy) {
+      ConnectionService.healthFails = 0;
+      ConnectionService.autoAttempt = 0;
+      return;
+    }
+    ConnectionService.healthFails = ConnectionService.healthFails + 1;
+    DiagLog.warn('HEALTH', 'probe failed ' + ConnectionService.healthFails + ' status=' +
+      (status !== undefined ? status.state : 'none'));
+    if (ConnectionService.healthFails >= HEALTH_FAIL_LIMIT) {
+      ConnectionService.autoRecover();
+    }
+  }
+
+  private static autoRecover(): void {
+    if (ConnectionService.recovering) {
+      return;
+    }
+    if (ConnectionService.autoAttempt >= AUTO_RETRY_DELAYS.length) {
+      DiagLog.error('HEALTH', 'auto reconnect gave up after ' + ConnectionService.autoAttempt + ' attempts');
+      ConnectionService.stopHealth();
+      ConnectionService.setState(ConnectionState.FAILED, '连接已失效，自动重连失败，请手动重试');
+      return;
+    }
+    const wait: number = AUTO_RETRY_DELAYS[ConnectionService.autoAttempt];
+    ConnectionService.autoAttempt = ConnectionService.autoAttempt + 1;
+    ConnectionService.recovering = true;
+    ConnectionService.stopHealth();
+    DiagLog.warn('HEALTH', 'auto reconnect in ' + wait + 'ms (attempt ' + ConnectionService.autoAttempt + ')');
+    ConnectionService.recoverTimer = setTimeout((): void => {
+      ConnectionService.recoverTimer = -1;
+      ConnectionService.runRecover();
+    }, wait);
+  }
+
+  private static async runRecover(): Promise<void> {
+    DiagLog.info('HEALTH', 'auto reconnect starting');
+    try {
+      await ConnectionService.disconnect(false);
+      const ok: boolean = await ConnectionService.connect();
+      if (ok) {
+        ConnectionService.recovering = false;
+        ConnectionService.healthFails = 0;
+        ConnectionService.autoAttempt = 0;
+        DiagLog.info('HEALTH', 'auto reconnect succeeded');
+        return;
+      }
+      DiagLog.warn('HEALTH', 'auto reconnect connect() returned false');
+    } catch (err) {
+      DiagLog.warn('HEALTH', 'auto reconnect error: ' + ConnectionService.describe(err as BusinessError));
+    }
+    ConnectionService.recovering = false;
+    ConnectionService.autoRecover();
+  }
+
   /** 通知 VPN 扩展热重载配置（写入新的 reloadAt，扩展轮询到后调 reloadConfig） */
   static requestReload(): void {
     const ctx: common.UIAbilityContext | null = ConnectionService.context;
@@ -265,7 +373,7 @@ export class ConnectionService {
     DiagLog.info('CONN', 'mode requested: ' + mode);
   }
 
-  static async disconnect(): Promise<void> {
+  static async disconnect(resetHealth: boolean = true): Promise<void> {
     const ctx: common.UIAbilityContext | null = ConnectionService.context;
     if (ctx === null) {
       ConnectionService.setState(ConnectionState.IDLE, '');
@@ -273,6 +381,12 @@ export class ConnectionService {
     }
     const filesDir: string = ctx.filesDir;
     CoreLogMonitor.stop();
+    if (resetHealth) {
+      ConnectionService.stopHealth();
+      ConnectionService.recovering = false;
+      ConnectionService.autoAttempt = 0;
+      ConnectionService.healthFails = 0;
+    }
     try {
       const current: VpnCommand | undefined = SessionStore.readCommand(filesDir);
       if (current !== undefined && current.sessionId.length > 0) {

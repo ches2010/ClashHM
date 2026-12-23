@@ -128,7 +128,12 @@
   - 本次会话无 `rolled back from .bak` 误回滚（3 条 rolled back 属 v0.4.7 旧会话 10:11–10:13；`runtime.yaml.bad` 是旧版遗留文件）
   - 每个协议栈连接后 `API dns query ok`（共 6 条，含重复展列）→ 内核 DNS 均正常；`netlinkrib` 0 次
   - 备注：连接前两次订阅导入 `Operation timeout`（未连 VPN 时直连 raw.githubusercontent.com 被墙，属网络环境；第三次成功）
-- [ ] P2-1 分应用代理（下一步）
+- [x] **P2-1 分应用代理**（v0.4.9，commit 6d689fe，Release v0.4.9 / HAP 88,441,411 B）
+  - `AppSettings` 扩展：`appMode`（off/allow/deny）+ `appList`（包名数组，正则校验、去重、上限 256）；日志 `SET saved stack=… mtu=… appMode=… apps=N`
+  - `ClashVpnAbility.buildVpnConfig()`：白名单 → `config.trustedApplications`；黑名单 → `config.blockedApplications`；日志 `app access: whitelist/blacklist count=N`
+  - `Index.ets` 新增「分应用代理」区块：关闭/白名单/黑名单三个按钮 + 包名输入（逗号分隔）+ 保存按钮；已连接时保存自动断开重连；白名单空列表拒绝并提示
+  - CI run #39（main）+ #40（tag）绿（`trustedApplications/blockedApplications` 在 SDK API 26 存在）
+  - 真机待测：白名单（如只加浏览器包名）→ 仅该应用走 VPN；黑名单 → 该应用绕过
 - [ ] P2-3 断线自动恢复
 - [ ] P2-6 订阅补齐（本地 YAML / base64 / 自动更新）
 - [ ] P2-5 测速完善
