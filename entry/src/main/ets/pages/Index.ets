@@ -115,7 +115,7 @@ struct Index {
     if (cur.stack === stack) {
       return;
     }
-    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList });
+    AppSettings.write(ctx.filesDir, { stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels });
     this.stack = stack;
     if (this.state === ConnectionState.CONNECTED) {
       this.busy = true;
