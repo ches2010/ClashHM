@@ -51,7 +51,7 @@ mkdir -p "$OUT"
 CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
   CC="$CC_BIN" \
   go build -buildmode=c-shared -tags "with_gvisor" -trimpath \
-    -ldflags "-s -w -extldflags=-Wl,-soname,libclash.so" \
+    -ldflags "-s -w -checklinkname=0 -extldflags=-Wl,-soname,libclash.so" \
     -o "$OUT/libclash.so" .
 
 # 4) c-shared 头文件（留档；N-API 侧是手写 extern 声明）
