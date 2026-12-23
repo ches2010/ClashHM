@@ -64,6 +64,9 @@ export class DiagExport {
     out.push('--- settings.json ---');
     out.push(DiagExport.readText(`${filesDir}/settings.json`));
     out.push('');
+    out.push('--- config/netdiag.log ---');
+    out.push(DiagExport.readText(`${filesDir}/config/netdiag.log`));
+    out.push('');
     out.push('--- log: ui ---');
     out.push(DiagExport.readText(`${filesDir}/logs/clashhm-ui.log`));
     out.push('--- log: vpn ---');

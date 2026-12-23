@@ -1,5 +1,5 @@
 import { common, Want } from '@kit.AbilityKit';
-import { vpnExtension } from '@kit.NetworkKit';
+import { http, vpnExtension } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
@@ -27,6 +27,7 @@ const STOP_TIMEOUT_MS: number = 8000;
 const HEALTH_INTERVAL_MS: number = 10000;
 const HEALTH_FAIL_LIMIT: number = 2;
 const AUTO_RETRY_DELAYS: number[] = [2000, 4000, 8000];
+const NET_PROBE_URL: string = 'http://connectivitycheck.platform.hicloud.com/generate_204';
 
 export enum ConnectionState {
   IDLE = 'IDLE',
@@ -279,6 +280,7 @@ export class ConnectionService {
     const filesDir: string = ctx.filesDir;
     const status: VpnStatus | undefined = SessionStore.readStatus(filesDir);
     let healthy: boolean = false;
+    let netOk: boolean = false;
     if (status !== undefined && status.sessionId === ConnectionService.sessionId && status.state === 'running') {
       try {
         ClashApi.configureFromFiles(filesDir);
@@ -289,15 +291,37 @@ export class ConnectionService {
       }
     }
     if (healthy) {
+      netOk = await ConnectionService.probeInternet();
+    }
+    if (healthy && netOk) {
       ConnectionService.healthFails = 0;
       ConnectionService.autoAttempt = 0;
       return;
     }
     ConnectionService.healthFails = ConnectionService.healthFails + 1;
     DiagLog.warn('HEALTH', 'probe failed ' + ConnectionService.healthFails + ' status=' +
-      (status !== undefined ? status.state : 'none'));
+      (status !== undefined ? status.state : 'none') + ' core=' + (healthy ? 'ok' : 'bad') +
+      ' net=' + (netOk ? 'ok' : 'bad'));
     if (ConnectionService.healthFails >= HEALTH_FAIL_LIMIT) {
       ConnectionService.autoRecover();
+    }
+  }
+
+  /** 真实联网探测：经 VPN 访问华为 connectivitycheck 的 204 地址 */
+  private static async probeInternet(): Promise<boolean> {
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        connectTimeout: 4000,
+        readTimeout: 4000
+      };
+      const res: http.HttpResponse = await req.request(NET_PROBE_URL, options);
+      return res.responseCode >= 200 && res.responseCode < 400;
+    } catch (_e) {
+      return false;
+    } finally {
+      req.destroy();
     }
   }
 
