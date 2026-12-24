@@ -55,6 +55,10 @@ struct Index {
   @State rules: RuleView[] = [];
   @State rulesLoaded: boolean = false;
   @State coreLogs: string[] = [];
+  @State profiles: ProfileMeta[] = [];
+  @State activeProfileId: string = '';
+  @State sortBySpeed: boolean = false;
+  private nodeScroller: Scroller = new Scroller();
   private logTimer: number = -1;
   @State mode: string = 'rule';
   @State testing: boolean = false;
@@ -81,6 +85,7 @@ struct Index {
     this.appList = saved.appList;
     this.appLabels = saved.appLabels;
     this.autoUpdateHours = saved.autoUpdateHours;
+    this.reloadProfiles();
     const meta: ProfileMeta | undefined = ProfileStore.readMeta(ctx.filesDir);
     if (meta !== undefined && meta.source.indexOf('http') === 0 && this.subUrl.length === 0) {
       this.subUrl = meta.source;
@@ -318,10 +323,12 @@ struct Index {
     ProfileStore.importFromUrl(ctx.filesDir, url)
       .then((meta: ProfileMeta): void => {
         ConfigService.rebuildRuntime(ctx.filesDir);
+        this.reloadProfiles();
         this.hint = `订阅已保存（${meta.bytes} 字节）`;
         if (this.state === ConnectionState.CONNECTED) {
           ConnectionService.requestReload();
-          this.hint = this.hint + '，已请求重载配置';
+          this.refreshProxies();
+          this.hint = this.hint + '，已请求重载配置并刷新节点列表';
         }
         this.busy = false;
       })
@@ -404,12 +411,14 @@ struct Index {
         return;
       }
       try {
-        const meta: ProfileMeta = ProfileStore.importFromText(ctx.filesDir, text, '本地配置文件', 'file');
+        const meta: ProfileMeta = ProfileStore.importFromText(ctx.filesDir, text, '本地配置文件', 'file:' + Date.now());
         ConfigService.rebuildRuntime(ctx.filesDir);
+        this.reloadProfiles();
         this.hint = '已导入本地配置（' + meta.bytes + ' 字节）';
         if (this.state === ConnectionState.CONNECTED) {
           ConnectionService.requestReload();
-          this.hint = this.hint + '，已请求重载配置';
+          this.refreshProxies();
+          this.hint = this.hint + '，已请求重载配置并刷新节点列表';
         }
       } catch (err) {
         this.fail('导入失败：', err as BusinessError);
@@ -706,6 +715,81 @@ struct Index {
     }
   }
 
+  private reloadProfiles(): void {
+    const ctx: common.UIAbilityContext = this.ctx();
+    this.profiles = ProfileStore.listProfiles(ctx.filesDir);
+    this.activeProfileId = ProfileStore.getActiveId(ctx.filesDir);
+  }
+
+  private onSwitchProfile(id: string): void {
+    if (this.busy || id === this.activeProfileId) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const meta: ProfileMeta | undefined = ProfileStore.switchProfile(ctx.filesDir, id);
+    if (meta === undefined) {
+      this.hint = '切换失败：配置文件不存在';
+      return;
+    }
+    ConfigService.rebuildRuntime(ctx.filesDir);
+    this.reloadProfiles();
+    if (meta.source.indexOf('http') === 0) {
+      this.subUrl = meta.source;
+    }
+    this.hint = '已切换到：' + meta.name;
+    if (this.state === ConnectionState.CONNECTED) {
+      ConnectionService.requestReload();
+      this.refreshProxies();
+    }
+  }
+
+  private onDeleteProfile(id: string): void {
+    if (this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    ProfileStore.deleteProfile(ctx.filesDir, id);
+    ConfigService.rebuildRuntime(ctx.filesDir);
+    this.reloadProfiles();
+    this.hint = '已删除订阅';
+    if (this.state === ConnectionState.CONNECTED) {
+      ConnectionService.requestReload();
+    }
+  }
+
+  private sortedNodes(): string[] {
+    const names: string[] = this.activeNodes().slice();
+    if (!this.sortBySpeed) {
+      return names;
+    }
+    names.sort((a: string, b: string): number => {
+      const da: number = this.delayOf(a);
+      const db: number = this.delayOf(b);
+      const na: number = da > 0 ? da : 999999;
+      const nb: number = db > 0 ? db : 999999;
+      return na - nb;
+    });
+    return names;
+  }
+
+  private locateCurrentNode(): void {
+    const names: string[] = this.sortedNodes();
+    const now: string = this.groupNow();
+    let idx: number = -1;
+    for (let i: number = 0; i < names.length; i++) {
+      if (names[i] === now) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      this.hint = '当前分组没有选中的节点';
+      return;
+    }
+    this.nodeScroller.scrollToIndex(idx + 1, true);
+    this.hint = '已定位：' + now;
+  }
+
   private activeNodes(): string[] {
     const gname: string = this.currentGroupName();
     for (const g of this.groups) {
@@ -953,6 +1037,65 @@ struct Index {
               this.onImportLocal();
             })
 
+          Text('订阅列表')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 6 })
+          if (this.profiles.length === 0) {
+            Text('还没有已保存的订阅')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else {
+            Column() {
+              ForEach(this.profiles, (p: ProfileMeta): void => {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Row({ space: 6 }) {
+                      Text(p.name)
+                        .fontSize(12)
+                        .fontColor(p.id === this.activeProfileId ? C_ACC : C_TXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      if (p.id === this.activeProfileId) {
+                        Text('当前')
+                          .fontSize(9)
+                          .fontColor(C_ACC)
+                          .border({ width: 1, color: '#2c5a47' })
+                          .borderRadius(6)
+                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                      }
+                    }
+                    .width('100%')
+                    Text(p.bytes + ' B')
+                      .fontSize(10)
+                      .fontColor(C_DIM)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Button('删除')
+                    .height(26)
+                    .fontSize(10)
+                    .fontColor(C_MUT)
+                    .backgroundColor(Color.Transparent)
+                    .borderRadius(8)
+                    .border({ width: 1, color: C_LINE })
+                    .onClick((): void => {
+                      this.onDeleteProfile(p.id);
+                    })
+                }
+                .width('100%')
+                .padding({ top: 8, bottom: 8 })
+                .border({ width: { bottom: 1 }, color: C_LINE })
+                .onClick((): void => {
+                  this.onSwitchProfile(p.id);
+                })
+              }, (p: ProfileMeta): string => p.id)
+            }
+            .width('100%')
+          }
           this.smallHint('支持 Clash YAML 与 base64 编码的订阅内容；更新后若已连接会自动重载配置（validate → reload，失败回滚 .bak）。')
           this.smallHint(this.hint)
         }
@@ -972,7 +1115,8 @@ struct Index {
   nodePage() {
     Column() {
       this.pageHead('节点', this.groups.length > 0 ? ('分组 ' + this.groups.length + ' 个') : '未连接')
-      Scroll() {
+      List({ space: 0, scroller: this.nodeScroller }) {
+        ListItem() {
         Column() {
           Text('模式')
             .fontSize(11)
@@ -1039,6 +1183,33 @@ struct Index {
           .width('100%')
           .padding({ top: 18, bottom: 8 })
 
+          Row({ space: 8 }) {
+            Button(this.sortBySpeed ? '排序：速度' : '排序：默认')
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(11)
+              .fontColor(this.sortBySpeed ? C_ACC : C_MUT)
+              .backgroundColor(this.sortBySpeed ? '#16241f' : C_PANEL2)
+              .borderRadius(10)
+              .border({ width: 1, color: C_LINE })
+              .onClick((): void => {
+                this.sortBySpeed = !this.sortBySpeed;
+              })
+            Button('定位当前')
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(11)
+              .fontColor(C_TXT)
+              .backgroundColor('#182130')
+              .borderRadius(10)
+              .border({ width: 1, color: C_LINE })
+              .onClick((): void => {
+                this.locateCurrentNode();
+              })
+          }
+          .width('100%')
+          .margin({ bottom: 8 })
+
           if (this.mode === 'global') {
             Text('全局模式：下方为 GLOBAL 列表，选择即生效')
               .fontSize(11)
@@ -1096,60 +1267,69 @@ struct Index {
             .padding({ top: 4, bottom: 8 })
           }
 
-          if (this.activeNodes().length === 0) {
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22 })
+        }
+        if (this.activeNodes().length > 0) {
+          ForEach(this.sortedNodes(), (node: string): void => {
+            ListItem() {
+              Row() {
+                Column({ space: 2 }) {
+                  Row({ space: 6 }) {
+                    Text(node)
+                      .fontSize(13)
+                      .fontColor(this.isCurrentNode(node) ? C_ACC : C_TXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    if (this.isCurrentNode(node)) {
+                      Text('当前')
+                        .fontSize(9)
+                        .fontColor(C_ACC)
+                        .border({ width: 1, color: '#2c5a47' })
+                        .borderRadius(6)
+                        .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                    }
+                  }
+                  .width('100%')
+                  Text(this.nodeStateText(node))
+                    .fontSize(10)
+                    .fontColor(this.nodeStateColor(node))
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (this.delayOf(node) > 0) {
+                  Text(this.delayOf(node).toFixed(0) + ' ms')
+                    .fontSize(12)
+                    .fontColor(C_ACC)
+                }
+              }
+              .width('100%')
+              .height(48)
+              .padding({ left: 22, right: 22 })
+              .border({ width: { bottom: 1 }, color: C_LINE })
+              .onClick((): void => {
+                this.onSelectNode(node);
+              })
+            }
+          }, (node: string): string => node)
+        } else {
+          ListItem() {
             Text('连接后可查看节点并测速')
               .fontSize(12)
               .fontColor(C_DIM)
               .width('100%')
-              .padding({ top: 12 })
-          } else {
-            Column() {
-              ForEach(this.activeNodes(), (node: string): void => {
-                Row() {
-                  Column({ space: 2 }) {
-                    Row({ space: 6 }) {
-                      Text(node)
-                        .fontSize(13)
-                        .fontColor(this.isCurrentNode(node) ? C_ACC : C_TXT)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                      if (this.isCurrentNode(node)) {
-                        Text('当前')
-                          .fontSize(9)
-                          .fontColor(C_ACC)
-                          .border({ width: 1, color: '#2c5a47' })
-                          .borderRadius(6)
-                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-                      }
-                    }
-                    .width('100%')
-                    Text(this.nodeStateText(node))
-                      .fontSize(10)
-                      .fontColor(this.nodeStateColor(node))
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  if (this.delayOf(node) > 0) {
-                    Text(this.delayOf(node).toFixed(0) + ' ms')
-                      .fontSize(12)
-                      .fontColor(C_ACC)
-                  }
-                }
-                .width('100%')
-                .height(48)
-                .border({ width: { bottom: 1 }, color: C_LINE })
-                .onClick((): void => {
-                  this.onSelectNode(node);
-                })
-              }, (node: string): string => node)
-            }
-            .width('100%')
+              .padding({ left: 22, right: 22, top: 12 })
           }
-          this.smallHint(this.hint)
         }
-        .width('100%')
-        .padding({ left: 22, right: 22, bottom: 24 })
+        ListItem() {
+          Column() {
+            this.smallHint(this.hint)
+          }
+          .width('100%')
+          .padding({ left: 22, right: 22, bottom: 24 })
+        }
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
