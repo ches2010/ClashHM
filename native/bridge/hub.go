@@ -59,6 +59,13 @@ func applyConfigFile(s *session) error {
 		}
 	}
 
+	// D-16：把 fake-ip 映射持久化到 cache.db。否则重连/重启后 FakeIPPool 是空的，
+	// 应用侧仍缓存着上次分配的 198.18.x.x，新建连接会报
+	// "fake DNS record 198.18.x.x missing" 并 sniff 失败（拿不到域名）。
+	if raw.DNS.EnhancedMode == mconst.DNSFakeIP {
+		raw.Profile.StoreFakeIP = true
+	}
+
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return err
