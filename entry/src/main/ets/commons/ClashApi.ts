@@ -125,8 +125,8 @@ export class ClashApi {
     return parsed.version ?? 'unknown';
   }
 
-  /** 取代理分组（跳过 GLOBAL 与没有 all 的叶子节点） */
-  static async getGroups(): Promise<ProxyGroup[]> {
+  /** 取代理分组（默认跳过 GLOBAL；includeGlobal=true 时包含，用于全局模式选节点） */
+  static async getGroups(includeGlobal: boolean = false): Promise<ProxyGroup[]> {
     const txt: string = await ClashApi.request(http.RequestMethod.GET, '/proxies');
     const parsed: ProxiesResponse = JSON.parse(txt) as ProxiesResponse;
     const map: Record<string, RawProxy> = parsed.proxies;
@@ -135,7 +135,7 @@ export class ClashApi {
     for (const n of names) {
       const p: RawProxy = map[n];
       const all: string[] = p.all ?? [];
-      if (all.length === 0 || n === 'GLOBAL') {
+      if (all.length === 0 || (!includeGlobal && n === 'GLOBAL')) {
         continue;
       }
       out.push({ name: n, type: p.type ?? '', now: p.now ?? '', all: all });

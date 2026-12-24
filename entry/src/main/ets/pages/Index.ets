@@ -309,7 +309,7 @@ struct Index {
       this.hint = '未找到控制端口凭据（先连接一次）';
       return;
     }
-    ClashApi.getGroups()
+    ClashApi.getGroups(true)
       .then((groups: ProxyGroup[]): void => {
         this.groups = groups;
         let found: boolean = false;
@@ -319,7 +319,12 @@ struct Index {
           }
         }
         if (!found && groups.length > 0) {
-          this.activeGroup = groups[0].name;
+          for (const g of groups) {
+            if (g.name !== 'GLOBAL') {
+              this.activeGroup = g.name;
+              break;
+            }
+          }
         }
       })
       .catch((err: BusinessError): void => {
@@ -328,9 +333,9 @@ struct Index {
   }
 
   private onSelectNode(node: string): void {
-    ClashApi.select(this.activeGroup, node)
+    ClashApi.select(this.currentGroupName(), node)
       .then((): void => {
-        this.hint = '已切换到 ' + node;
+        this.hint = '已切换到 ' + node + '（' + this.currentGroupName() + '）';
         this.refreshProxies();
       })
       .catch((err: BusinessError): void => {
@@ -502,9 +507,42 @@ struct Index {
       });
   }
 
-  private activeNodes(): string[] {
+  private currentGroupName(): string {
+    if (this.mode === 'global') {
+      return 'GLOBAL';
+    }
+    return this.activeGroup;
+  }
+
+  private groupNow(): string {
+    const gname: string = this.currentGroupName();
     for (const g of this.groups) {
-      if (g.name === this.activeGroup) {
+      if (g.name === gname) {
+        return g.now;
+      }
+    }
+    return '';
+  }
+
+  private isCurrentNode(node: string): boolean {
+    const now: string = this.groupNow();
+    return now.length > 0 && now === node;
+  }
+
+  private visibleGroups(): ProxyGroup[] {
+    const out: ProxyGroup[] = [];
+    for (const g of this.groups) {
+      if (g.name !== 'GLOBAL') {
+        out.push(g);
+      }
+    }
+    return out;
+  }
+
+  private activeNodes(): string[] {
+    const gname: string = this.currentGroupName();
+    for (const g of this.groups) {
+      if (g.name === gname) {
         return g.all;
       }
     }
@@ -769,8 +807,15 @@ struct Index {
           .width('100%')
           .padding({ top: 18, bottom: 8 })
 
+          if (this.mode === 'global') {
+            Text('全局模式：下方为 GLOBAL 列表，选择即生效')
+              .fontSize(11)
+              .fontColor(C_MUT)
+              .width('100%')
+              .padding({ bottom: 6 })
+          }
           Flex({ wrap: FlexWrap.Wrap }) {
-            ForEach(this.groups, (g: ProxyGroup): void => {
+            ForEach(this.visibleGroups(), (g: ProxyGroup): void => {
               Button(g.name)
                 .fontSize(11)
                 .height(30)
@@ -830,11 +875,23 @@ struct Index {
               ForEach(this.activeNodes(), (node: string): void => {
                 Row() {
                   Column({ space: 2 }) {
-                    Text(node)
-                      .fontSize(13)
-                      .fontColor(C_TXT)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Row({ space: 6 }) {
+                      Text(node)
+                        .fontSize(13)
+                        .fontColor(this.isCurrentNode(node) ? C_ACC : C_TXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      if (this.isCurrentNode(node)) {
+                        Text('当前')
+                          .fontSize(9)
+                          .fontColor(C_ACC)
+                          .border({ width: 1, color: '#2c5a47' })
+                          .borderRadius(6)
+                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                      }
+                    }
+                    .width('100%')
                     Text(this.nodeStateText(node))
                       .fontSize(10)
                       .fontColor(this.nodeStateColor(node))
