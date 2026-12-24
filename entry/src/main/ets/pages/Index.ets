@@ -7,7 +7,8 @@ import { DiagLog } from '../commons/DiagLog';
 import { DiagExport } from '../commons/DiagExport';
 import { ProfileStore, ProfileMeta } from '../commons/ProfileStore';
 import { ConfigService } from '../commons/ConfigService';
-import { ClashApi, ProxyGroup, DelayResult, ConnectionView } from '../commons/ClashApi';
+import { ClashApi, ProxyGroup, DelayResult, ConnectionView, RuleView } from '../commons/ClashApi';
+import { CoreLogMonitor } from '../commons/CoreLogMonitor';
 import { TrafficMonitor, TrafficSample } from '../commons/TrafficMonitor';
 import { AppSettings, AppSettingsData, TunStack, AppAccessMode } from '../commons/AppSettings';
 import { AppPicker, PickedApp } from '../commons/AppPicker';
@@ -51,6 +52,10 @@ struct Index {
   @State activeTab: number = 0;
   @State appVersion: string = '';
   @State autoUpdateHours: number = 0;
+  @State rules: RuleView[] = [];
+  @State rulesLoaded: boolean = false;
+  @State coreLogs: string[] = [];
+  private logTimer: number = -1;
   @State mode: string = 'rule';
   @State testing: boolean = false;
   @State testedCount: number = 0;
@@ -101,6 +106,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopPanel();
+    this.stopLogPoll();
   }
 
   private ctx(): common.UIAbilityContext {
@@ -649,6 +655,57 @@ struct Index {
     return out;
   }
 
+  private loadRules(): void {
+    const ctx: common.UIAbilityContext = this.ctx();
+    if (!ClashApi.configureFromFiles(ctx.filesDir)) {
+      this.hint = '未找到控制端口凭据（先连接一次）';
+      return;
+    }
+    ClashApi.getRules().then((list: RuleView[]): void => {
+      this.rules = list;
+      this.rulesLoaded = true;
+      DiagLog.info('UI', 'rules loaded n=' + list.length);
+    }).catch((err: BusinessError): void => {
+      this.fail('读取规则失败：', err);
+    });
+  }
+
+  private closeConn(id: string): void {
+    ClashApi.closeConnection(id).then((): void => {
+      this.hint = '已关闭连接';
+      this.refreshConnections();
+    }).catch((err: BusinessError): void => {
+      this.fail('关闭连接失败：', err);
+    });
+  }
+
+  private closeAllConns(): void {
+    if (this.state !== ConnectionState.CONNECTED) {
+      return;
+    }
+    ClashApi.closeAllConnections().then((): void => {
+      this.hint = '已关闭全部连接';
+      this.refreshConnections();
+    }).catch((err: BusinessError): void => {
+      this.fail('关闭全部失败：', err);
+    });
+  }
+
+  private startLogPoll(): void {
+    this.stopLogPoll();
+    this.coreLogs = CoreLogMonitor.recent().slice();
+    this.logTimer = setInterval((): void => {
+      this.coreLogs = CoreLogMonitor.recent().slice();
+    }, 1000);
+  }
+
+  private stopLogPoll(): void {
+    if (this.logTimer >= 0) {
+      clearInterval(this.logTimer);
+      this.logTimer = -1;
+    }
+  }
+
   private activeNodes(): string[] {
     const gname: string = this.currentGroupName();
     for (const g of this.groups) {
@@ -1102,6 +1159,81 @@ struct Index {
     .backgroundColor(C_PANEL)
   }
 
+  // ---------- 规则 ----------
+  @Builder
+  rulesPage() {
+    Column() {
+      this.pageHead('规则', this.rulesLoaded ? (this.rules.length + ' 条') : '未加载')
+      Scroll() {
+        Column() {
+          Row() {
+            Text('按顺序匹配')
+              .fontSize(11)
+              .fontColor(C_MUT)
+            Blank()
+            Button('刷新')
+              .height(30)
+              .fontSize(11)
+              .fontColor(C_ACC)
+              .backgroundColor('#16241f')
+              .borderRadius(15)
+              .border({ width: 1, color: '#2c5a47' })
+              .onClick((): void => {
+                this.loadRules();
+              })
+          }
+          .width('100%')
+          .padding({ top: 12, bottom: 6 })
+
+          if (!this.rulesLoaded) {
+            Text('连接后点「刷新」加载规则')
+              .fontSize(12)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else {
+            Column() {
+              ForEach(this.rules.slice(0, 200), (r: RuleView, index: number): void => {
+                Row() {
+                  Text((index + 1).toString())
+                    .fontSize(10)
+                    .fontColor(C_DIM)
+                    .width(28)
+                  Column({ space: 2 }) {
+                    Text(r.type + ' ' + r.payload)
+                      .fontSize(11)
+                      .fontColor(C_TXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text('→ ' + r.proxy)
+                      .fontSize(10)
+                      .fontColor(C_MUT)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                }
+                .width('100%')
+                .padding({ top: 8, bottom: 8 })
+                .border({ width: { bottom: 1 }, color: C_LINE })
+              }, (r: RuleView, index: number): string => index.toString() + r.type + r.payload)
+            }
+            .width('100%')
+            if (this.rules.length > 200) {
+              this.smallHint('只显示前 200 条，共 ' + this.rules.length + ' 条')
+            }
+          }
+          this.smallHint(this.hint)
+        }
+        .width('100%')
+        .padding({ left: 22, right: 22, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(C_PANEL)
+  }
+
   // ---------- 分应用 ----------
   @Builder
   appPage() {
@@ -1249,11 +1381,25 @@ struct Index {
           .width('100%')
           .padding({ top: 14 })
 
-          Text('连接')
-            .fontSize(11)
-            .fontColor(C_MUT)
-            .width('100%')
-            .padding({ top: 18, bottom: 6 })
+          Row() {
+            Text('连接')
+              .fontSize(11)
+              .fontColor(C_MUT)
+            Blank()
+            Button('全部关闭')
+              .height(30)
+              .fontSize(11)
+              .fontColor(C_ACC)
+              .backgroundColor('#16241f')
+              .borderRadius(15)
+              .border({ width: 1, color: '#2c5a47' })
+              .enabled(this.state === ConnectionState.CONNECTED && this.conns.length > 0)
+              .onClick((): void => {
+                this.closeAllConns();
+              })
+          }
+          .width('100%')
+          .padding({ top: 18, bottom: 6 })
 
           if (this.state !== ConnectionState.CONNECTED) {
             Text('连接后显示活动连接')
@@ -1268,23 +1414,36 @@ struct Index {
           } else {
             Column() {
               ForEach(this.conns, (c: ConnectionView): void => {
-                Column({ space: 3 }) {
-                  Text(c.host.length > 0 ? c.host : '(unknown)')
-                    .fontSize(12)
-                    .fontColor(C_TXT)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                  Text(c.rule + (c.chain.length > 0 ? ' → ' + c.chain : ''))
-                    .fontSize(10)
-                    .fontColor(C_DIM)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
+                Row({ space: 8 }) {
+                  Column({ space: 3 }) {
+                    Text(c.host.length > 0 ? c.host : '(unknown)')
+                      .fontSize(12)
+                      .fontColor(C_TXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(c.rule + (c.chain.length > 0 ? ' → ' + c.chain : ''))
+                      .fontSize(10)
+                      .fontColor(C_DIM)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Button('关闭')
+                    .height(28)
+                    .fontSize(11)
+                    .fontColor(C_MUT)
+                    .backgroundColor(Color.Transparent)
+                    .borderRadius(8)
+                    .border({ width: 1, color: C_LINE })
+                    .onClick((): void => {
+                      this.closeConn(c.id);
+                    })
                 }
                 .width('100%')
-                .alignItems(HorizontalAlign.Start)
-                .padding({ top: 10, bottom: 10 })
+                .padding({ top: 8, bottom: 8 })
                 .border({ width: { bottom: 1 }, color: C_LINE })
               }, (c: ConnectionView): string => c.id)
             }
@@ -1394,6 +1553,28 @@ struct Index {
           .width('100%')
           .height(48)
           .border({ width: { bottom: 1 }, color: C_LINE })
+
+          Text('内核日志')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 6 })
+          if (this.coreLogs.length === 0) {
+            Text('连接后显示内核日志（最近 60 条）')
+              .fontSize(11)
+              .fontColor(C_DIM)
+              .width('100%')
+          } else {
+            Column({ space: 4 }) {
+              ForEach(this.coreLogs, (line: string, index: number): void => {
+                Text(line)
+                  .fontSize(10)
+                  .fontColor(C_MUT)
+                  .width('100%')
+              }, (line: string, index: number): string => index.toString() + ':' + line)
+            }
+            .width('100%')
+          }
         }
         .width('100%')
         .padding({ left: 22, right: 22, bottom: 24 })
@@ -1438,16 +1619,20 @@ struct Index {
         }.tabBar(this.tabBar(2, '节点'))
 
         TabContent() {
+          this.rulesPage()
+        }.tabBar(this.tabBar(3, '规则'))
+
+        TabContent() {
           this.appPage()
-        }.tabBar(this.tabBar(3, '分应用'))
+        }.tabBar(this.tabBar(4, '分应用'))
 
         TabContent() {
           this.connPage()
-        }.tabBar(this.tabBar(4, '活动'))
+        }.tabBar(this.tabBar(5, '活动'))
 
         TabContent() {
           this.setPage()
-        }.tabBar(this.tabBar(5, '设置'))
+        }.tabBar(this.tabBar(6, '设置'))
       }
       .barHeight(56)
       .barBackgroundColor('#0d1219')
@@ -1456,6 +1641,14 @@ struct Index {
       .animationDuration(0)
       .onChange((index: number): void => {
         this.activeTab = index;
+        if (index === 3) {
+          this.loadRules();
+        }
+        if (index === 6) {
+          this.startLogPoll();
+        } else {
+          this.stopLogPoll();
+        }
       })
       .layoutWeight(1)
     }

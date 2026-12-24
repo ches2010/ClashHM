@@ -19,6 +19,7 @@ export class CoreLogMonitor {
   private static retry: number = 0;
   private static retryTimer: number = -1;
   private static kept: number = 0;
+  private static buffer: string[] = [];
 
   private static readonly KEYWORDS: string[] = [
     'error', 'Error', 'timeout', 'Timeout', 'failed', 'reject'
@@ -92,7 +93,14 @@ export class CoreLogMonitor {
         if (line.length > 300) {
           line = line.substring(0, 300);
         }
-        DiagLog.info('CORE', (typ.length > 0 ? '[' + typ + '] ' : '') + line);
+        const lineText: string = (typ.length > 0 ? '[' + typ + '] ' : '') + line;
+        DiagLog.info('CORE', lineText);
+        const buf: string[] = CoreLogMonitor.buffer.slice();
+        buf.push(lineText);
+        while (buf.length > 60) {
+          buf.shift();
+        }
+        CoreLogMonitor.buffer = buf;
       } catch (_e) {
       }
     });
@@ -131,7 +139,12 @@ export class CoreLogMonitor {
     CoreLogMonitor.desired = true;
     CoreLogMonitor.retry = 0;
     CoreLogMonitor.kept = 0;
+    CoreLogMonitor.buffer = [];
     CoreLogMonitor.connect();
+  }
+
+  static recent(): string[] {
+    return CoreLogMonitor.buffer;
   }
 
   static stop(): void {

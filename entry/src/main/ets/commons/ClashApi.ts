@@ -56,6 +56,22 @@ interface ConnectionsResponse {
   connections?: RawConnection[];
 }
 
+interface RawRule {
+  type?: string;
+  payload?: string;
+  proxy?: string;
+}
+
+interface RulesResponse {
+  rules?: RawRule[];
+}
+
+export interface RuleView {
+  type: string;
+  payload: string;
+  proxy: string;
+}
+
 export interface ConnectionView {
   id: string;
   host: string;
@@ -216,5 +232,29 @@ export class ClashApi {
     }
     await Promise.all(tasks);
     return results;
+  }
+
+  /** 规则列表（GET /rules） */
+  static async getRules(): Promise<RuleView[]> {
+    const txt: string = await ClashApi.request(http.RequestMethod.GET, '/rules');
+    const parsed: RulesResponse = JSON.parse(txt) as RulesResponse;
+    const out: RuleView[] = [];
+    const list: RawRule[] = parsed.rules ?? [];
+    for (const r of list) {
+      out.push({ type: r.type ?? '', payload: r.payload ?? '', proxy: r.proxy ?? '' });
+    }
+    return out;
+  }
+
+  /** 关闭单个连接（DELETE /connections/{id}） */
+  static async closeConnection(id: string): Promise<void> {
+    await ClashApi.request(http.RequestMethod.DELETE, '/connections/' + encodeURIComponent(id));
+    DiagLog.info('API', 'close connection ' + id);
+  }
+
+  /** 关闭全部连接（DELETE /connections） */
+  static async closeAllConnections(): Promise<void> {
+    await ClashApi.request(http.RequestMethod.DELETE, '/connections');
+    DiagLog.info('API', 'close all connections');
   }
 }
