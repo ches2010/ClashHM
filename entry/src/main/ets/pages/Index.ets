@@ -48,7 +48,12 @@ struct Index {
   @State appLabels: Record<string, string> = {};
   @State activeTab: number = 0;
   @State mode: string = 'rule';
+  @State testing: boolean = false;
+  @State testedCount: number = 0;
+  @State testTotal: number = 0;
+  @State nodeStatus: Record<string, string> = {};
   private connTimer: number = -1;
+  private delayCursor: number = 0;
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = this.ctx();
@@ -333,24 +338,110 @@ struct Index {
       });
   }
 
+  private setNodeStatus(name: string, status: string): void {
+    const next: Record<string, string> = {};
+    const keys: string[] = Object.keys(this.nodeStatus);
+    for (const k of keys) {
+      next[k] = this.nodeStatus[k];
+    }
+    next[name] = status;
+    this.nodeStatus = next;
+  }
+
+  private nodeState(name: string): string {
+    const v: string | undefined = this.nodeStatus[name];
+    return v !== undefined ? v : 'idle';
+  }
+
+  private nodeStateText(name: string): string {
+    const st: string = this.nodeState(name);
+    if (st === 'testing') {
+      return '测速中…';
+    }
+    if (st === 'ok') {
+      return '可用';
+    }
+    if (st === 'timeout') {
+      return '超时';
+    }
+    return '未测速';
+  }
+
+  private nodeStateColor(name: string): string {
+    const st: string = this.nodeState(name);
+    if (st === 'testing') {
+      return C_ACC;
+    }
+    if (st === 'ok') {
+      return C_MUT;
+    }
+    if (st === 'timeout') {
+      return '#ff8a6b';
+    }
+    return C_DIM;
+  }
+
   private onDelay(): void {
     const names: string[] = this.activeNodes();
-    if (names.length === 0) {
+    if (names.length === 0 || this.testing) {
       return;
     }
-    this.hint = '测速中...';
-    ClashApi.delayAll(names, TEST_URL, 5000, 8)
-      .then((res: DelayResult[]): void => {
-        const rows: DelayRow[] = [];
-        for (const r of res) {
-          rows.push({ name: r.name, delay: r.delay });
-        }
+    if (this.state !== ConnectionState.CONNECTED) {
+      this.hint = '连接后才能测速';
+      return;
+    }
+    const init: Record<string, string> = {};
+    for (const n of names) {
+      init[n] = 'idle';
+    }
+    this.nodeStatus = init;
+    this.delays = [];
+    this.testing = true;
+    this.testedCount = 0;
+    this.testTotal = names.length;
+    this.delayCursor = 0;
+    this.hint = '测速中…';
+    DiagLog.info('UI', 'delay test start total=' + names.length);
+    const workers: number = names.length < 4 ? names.length : 4;
+    const tasks: Promise<void>[] = [];
+    for (let i: number = 0; i < workers; i++) {
+      tasks.push(this.delayWorker(names));
+    }
+    Promise.all(tasks).then((): void => {
+      this.testing = false;
+      const okCount: number = this.delays.length;
+      this.hint = '测速完成：' + okCount + ' / ' + names.length + ' 可用';
+      DiagLog.info('UI', 'delay test done ok=' + okCount + '/' + names.length);
+    }).catch((err: BusinessError): void => {
+      this.testing = false;
+      this.fail('测速失败：', err);
+    });
+  }
+
+  private async delayWorker(names: string[]): Promise<void> {
+    while (this.delayCursor < names.length) {
+      const name: string = names[this.delayCursor];
+      this.delayCursor = this.delayCursor + 1;
+      await this.delayOne(name);
+    }
+  }
+
+  private async delayOne(name: string): Promise<void> {
+    this.setNodeStatus(name, 'testing');
+    try {
+      const ms: number = await ClashApi.delay(name, TEST_URL, 5000);
+      if (ms > 0) {
+        const rows: DelayRow[] = this.delays.slice();
+        rows.push({ name: name, delay: ms });
         this.delays = rows;
-        this.hint = '测速完成：' + rows.length + ' 个节点';
-      })
-      .catch((err: BusinessError): void => {
-        this.fail('测速失败：', err);
-      });
+        this.setNodeStatus(name, 'ok');
+      } else {
+        this.setNodeStatus(name, 'timeout');
+      }
+    } catch (_e) {
+      this.setNodeStatus(name, 'timeout');
+    }
+    this.testedCount = this.testedCount + 1;
   }
 
   private onMode(mode: string): void {
@@ -663,9 +754,14 @@ struct Index {
               .fontSize(11)
               .fontColor(C_MUT)
             Blank()
-            Text('测速')
+            Button(this.testing ? '测速中…' : '测速')
+              .height(30)
               .fontSize(11)
-              .fontColor(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0 ? C_ACC : C_DIM)
+              .fontColor(C_ACC)
+              .backgroundColor('#16241f')
+              .borderRadius(15)
+              .border({ width: 1, color: '#2c5a47' })
+              .enabled(this.state === ConnectionState.CONNECTED && this.activeNodes().length > 0 && !this.testing)
               .onClick((): void => {
                 this.onDelay();
               })
@@ -684,12 +780,44 @@ struct Index {
                 .borderRadius(15)
                 .border({ width: 1, color: this.activeGroup === g.name ? '#2c5a47' : C_LINE })
                 .onClick((): void => {
+                  if (this.testing) {
+                    return;
+                  }
                   this.activeGroup = g.name;
                   this.delays = [];
+                  this.nodeStatus = {};
+                  this.testTotal = 0;
+                  this.testedCount = 0;
                 })
             }, (g: ProxyGroup): string => g.name)
           }
           .width('100%')
+
+          if (this.testing || this.testTotal > 0) {
+            Column() {
+              Row() {
+                Text(this.testing ? '测速进度' : '测速结果')
+                  .fontSize(11)
+                  .fontColor(C_MUT)
+                Blank()
+                Text(this.testedCount + ' / ' + this.testTotal)
+                  .fontSize(11)
+                  .fontColor(C_TXT)
+              }
+              .width('100%')
+              .margin({ bottom: 6 })
+              Progress({
+                value: this.testedCount,
+                total: this.testTotal > 0 ? this.testTotal : 1,
+                type: ProgressType.Linear
+              })
+                .width('100%')
+                .color(C_ACC)
+                .backgroundColor(C_LINE)
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: 8 })
+          }
 
           if (this.activeNodes().length === 0) {
             Text('连接后可查看节点并测速')
@@ -701,20 +829,26 @@ struct Index {
             Column() {
               ForEach(this.activeNodes(), (node: string): void => {
                 Row() {
-                  Text(this.nodeLabel(node))
-                    .fontSize(13)
-                    .fontColor(C_TXT)
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Column({ space: 2 }) {
+                    Text(node)
+                      .fontSize(13)
+                      .fontColor(C_TXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.nodeStateText(node))
+                      .fontSize(10)
+                      .fontColor(this.nodeStateColor(node))
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
                   if (this.delayOf(node) > 0) {
                     Text(this.delayOf(node).toFixed(0) + ' ms')
-                      .fontSize(11)
-                      .fontColor(C_MUT)
+                      .fontSize(12)
+                      .fontColor(C_ACC)
                   }
                 }
                 .width('100%')
-                .height(44)
+                .height(48)
                 .border({ width: { bottom: 1 }, color: C_LINE })
                 .onClick((): void => {
                   this.onSelectNode(node);
