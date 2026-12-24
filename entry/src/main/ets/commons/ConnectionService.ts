@@ -1,5 +1,5 @@
 import { common, Want } from '@kit.AbilityKit';
-import { http, vpnExtension } from '@kit.NetworkKit';
+import { connection, http, vpnExtension } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
@@ -53,6 +53,8 @@ export class ConnectionService {
   private static sessionId: string = '';
   private static context: common.UIAbilityContext | null = null;
   private static listeners: Array<(snapshot: ConnectionSnapshot) => void> = [];
+  private static netConn: connection.NetConnection | null = null;
+  private static netTimer: number = -1;
   private static healthTimer: number = -1;
   private static recoverTimer: number = -1;
   private static healthFails: number = 0;
@@ -61,6 +63,67 @@ export class ConnectionService {
 
   static init(context: common.UIAbilityContext): void {
     ConnectionService.context = context;
+    ConnectionService.startNetworkWatch();
+  }
+
+  /** 监听系统网络变化（Wi-Fi ↔ 蜂窝等） */
+  private static startNetworkWatch(): void {
+    if (ConnectionService.netConn !== null) {
+      return;
+    }
+    try {
+      const conn: connection.NetConnection = connection.createNetConnection();
+      ConnectionService.netConn = conn;
+      conn.on('netAvailable', (data: connection.NetHandle): void => {
+        ConnectionService.onNetworkEvent('available');
+      });
+      conn.on('netLost', (data: connection.NetHandle): void => {
+        ConnectionService.onNetworkEvent('lost');
+      });
+      conn.on('netUnavailable', (): void => {
+        ConnectionService.onNetworkEvent('unavailable');
+      });
+      conn.register((err: BusinessError): void => {
+        if (err) {
+          DiagLog.warn('NET', 'network watch register failed: ' + (err.message ?? ''));
+          return;
+        }
+        DiagLog.info('NET', 'network watch registered');
+      });
+    } catch (_e) {
+      DiagLog.warn('NET', 'network watch unavailable');
+    }
+  }
+
+  private static onNetworkEvent(kind: string): void {
+    DiagLog.info('NET', 'network event: ' + kind);
+    if (ConnectionService.state !== ConnectionState.CONNECTED) {
+      return;
+    }
+    if (ConnectionService.netTimer >= 0) {
+      clearTimeout(ConnectionService.netTimer);
+    }
+    ConnectionService.netTimer = setTimeout((): void => {
+      ConnectionService.netTimer = -1;
+      ConnectionService.onNetworkChanged().then((): void => {
+      }).catch((): void => {
+      });
+    }, 1200);
+  }
+
+  private static async onNetworkChanged(): Promise<void> {
+    if (ConnectionService.state !== ConnectionState.CONNECTED || ConnectionService.recovering) {
+      return;
+    }
+    DiagLog.info('NET', 'checking connectivity after network change');
+    const netOk: boolean = await ConnectionService.probeInternet();
+    if (netOk) {
+      DiagLog.info('NET', 'connectivity ok after network change');
+      return;
+    }
+    DiagLog.warn('NET', 'connectivity lost after network change, reconnecting');
+    ConnectionService.recovering = true;
+    await ConnectionService.runRecover();
   }
 
   static getState(): ConnectionState {
