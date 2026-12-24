@@ -1,5 +1,6 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
+import { util } from '@kit.ArkTS';
 import { DiagLog } from './DiagLog';
 
 export interface ProfileMeta {
@@ -81,6 +82,32 @@ export class ProfileStore {
     return body.indexOf('proxies') >= 0 || body.indexOf('rules') >= 0 || body.indexOf('proxy-groups') >= 0;
   }
 
+  /** 订阅/文件内容归一化：原样 YAML，或 base64 编码的 YAML → 返回 YAML 文本；都不是则抛错 */
+  static normalizeBody(body: string): string {
+    // 去 UTF-8 BOM 与首尾空白
+    let text: string = body;
+    if (text.length > 0 && text.charCodeAt(0) === 0xFEFF) {
+      text = text.substring(1);
+    }
+    if (ProfileStore.isClashYaml(text)) {
+      return text;
+    }
+    const cleaned: string = text.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    if (cleaned.length >= 16 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+      try {
+        const helper: util.Base64Helper = new util.Base64Helper();
+        const bytes: Uint8Array = helper.decodeSync(cleaned);
+        const decoded: string = util.TextDecoder.create('utf-8').decodeToString(bytes);
+        if (ProfileStore.isClashYaml(decoded)) {
+          DiagLog.info('PROFILE', 'decoded base64 body bytes=' + decoded.length);
+          return decoded;
+        }
+      } catch (_e) {
+      }
+    }
+    throw new Error('内容不是 Clash YAML（也非 base64 编码的 Clash 配置）');
+  }
+
   private static nameFromUrl(url: string): string {
     let s: string = url;
     const cut: number = s.indexOf('?');
@@ -109,10 +136,7 @@ export class ProfileStore {
         throw new Error('订阅拉取失败：HTTP ' + res.responseCode);
       }
       const body: string = res.result as string;
-      if (!ProfileStore.isClashYaml(body)) {
-        throw new Error('该内容不是 Clash YAML（base64 分享链接暂不支持）');
-      }
-      return body;
+      return ProfileStore.normalizeBody(body);
     } finally {
       req.destroy();
     }
@@ -121,5 +145,11 @@ export class ProfileStore {
   static async importFromUrl(filesDir: string, url: string): Promise<ProfileMeta> {
     const yaml: string = await ProfileStore.fetchYaml(url);
     return ProfileStore.saveActive(filesDir, yaml, ProfileStore.nameFromUrl(url), url);
+  }
+
+  /** 本地 YAML 文本导入（也接受 base64 文本） */
+  static importFromText(filesDir: string, text: string, name: string, source: string): ProfileMeta {
+    const yaml: string = ProfileStore.normalizeBody(text);
+    return ProfileStore.saveActive(filesDir, yaml, name, source);
   }
 }

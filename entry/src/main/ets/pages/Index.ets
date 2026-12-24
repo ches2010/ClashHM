@@ -1,4 +1,6 @@
 import { common, bundleManager } from '@kit.AbilityKit';
+import { picker, fileIo as fs } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ConnectionService, ConnectionSnapshot, ConnectionState } from '../commons/ConnectionService';
 import { DiagLog } from '../commons/DiagLog';
@@ -48,6 +50,7 @@ struct Index {
   @State appLabels: Record<string, string> = {};
   @State activeTab: number = 0;
   @State appVersion: string = '';
+  @State autoUpdateHours: number = 0;
   @State mode: string = 'rule';
   @State testing: boolean = false;
   @State testedCount: number = 0;
@@ -72,6 +75,11 @@ struct Index {
     this.appMode = saved.appMode;
     this.appList = saved.appList;
     this.appLabels = saved.appLabels;
+    this.autoUpdateHours = saved.autoUpdateHours;
+    const meta: ProfileMeta | undefined = ProfileStore.readMeta(ctx.filesDir);
+    if (meta !== undefined && meta.source.indexOf('http') === 0 && this.subUrl.length === 0) {
+      this.subUrl = meta.source;
+    }
     ConnectionService.onChange((snapshot: ConnectionSnapshot): void => {
       this.state = snapshot.state;
       this.detail = snapshot.error;
@@ -88,6 +96,7 @@ struct Index {
       ClashApi.configureFromFiles(ctx.filesDir);
       this.startPanel();
     }
+    this.maybeAutoUpdate();
   }
 
   aboutToDisappear(): void {
@@ -146,7 +155,8 @@ struct Index {
       return;
     }
     AppSettings.write(ctx.filesDir, {
-      stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels
+      stack: stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels,
+      autoUpdateHours: cur.autoUpdateHours
     });
     this.stack = stack;
     if (this.state === ConnectionState.CONNECTED) {
@@ -245,7 +255,8 @@ struct Index {
       return;
     }
     AppSettings.write(ctx.filesDir, {
-      stack: cur.stack, mtu: cur.mtu, appMode: mode, appList: list, appLabels: this.appLabels
+      stack: cur.stack, mtu: cur.mtu, appMode: mode, appList: list, appLabels: this.appLabels,
+      autoUpdateHours: cur.autoUpdateHours
     });
     this.appMode = mode;
     if (this.state === ConnectionState.CONNECTED) {
@@ -312,6 +323,94 @@ struct Index {
         this.fail('导入失败：', err);
         this.busy = false;
       });
+  }
+
+  private onAutoUpdate(hours: number): void {
+    const ctx: common.UIAbilityContext = this.ctx();
+    const cur: AppSettingsData = AppSettings.read(ctx.filesDir);
+    if (cur.autoUpdateHours === hours) {
+      return;
+    }
+    AppSettings.write(ctx.filesDir, {
+      stack: cur.stack, mtu: cur.mtu, appMode: cur.appMode, appList: cur.appList, appLabels: cur.appLabels,
+      autoUpdateHours: hours
+    });
+    this.autoUpdateHours = hours;
+    this.hint = hours > 0 ? ('自动更新已设为每 ' + hours + ' 小时') : '自动更新已关闭';
+  }
+
+  private maybeAutoUpdate(): void {
+    const hours: number = this.autoUpdateHours;
+    if (hours <= 0 || this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const meta: ProfileMeta | undefined = ProfileStore.readMeta(ctx.filesDir);
+    if (meta === undefined || meta.source.indexOf('http') !== 0) {
+      return;
+    }
+    if (Date.now() - meta.updatedAt < hours * 3600 * 1000) {
+      return;
+    }
+    DiagLog.info('PROFILE', 'auto update due hours=' + hours);
+    this.hint = '自动更新订阅中…';
+    ProfileStore.importFromUrl(ctx.filesDir, meta.source).then((nm: ProfileMeta): void => {
+      ConfigService.rebuildRuntime(ctx.filesDir);
+      this.hint = '已自动更新订阅（' + nm.bytes + ' 字节）';
+      if (this.state === ConnectionState.CONNECTED) {
+        ConnectionService.requestReload();
+      }
+    }).catch((err: BusinessError): void => {
+      DiagLog.warn('PROFILE', 'auto update failed: ' + (err.message ?? String(err)));
+    });
+  }
+
+  private static readUriText(uri: string): string {
+    const file: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+    try {
+      const stat: fs.Stat = fs.statSync(file.fd);
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buf);
+      const decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+      return decoder.decodeToString(new Uint8Array(buf));
+    } finally {
+      fs.closeSync(file);
+    }
+  }
+
+  private onImportLocal(): void {
+    if (this.busy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext = this.ctx();
+    const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
+    const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    documentPicker.select(options).then((uris: string[]): void => {
+      if (uris.length === 0) {
+        return;
+      }
+      let text: string = '';
+      try {
+        text = Index.readUriText(uris[0]);
+      } catch (_e) {
+        this.hint = '读取本地文件失败';
+        return;
+      }
+      try {
+        const meta: ProfileMeta = ProfileStore.importFromText(ctx.filesDir, text, '本地配置文件', 'file');
+        ConfigService.rebuildRuntime(ctx.filesDir);
+        this.hint = '已导入本地配置（' + meta.bytes + ' 字节）';
+        if (this.state === ConnectionState.CONNECTED) {
+          ConnectionService.requestReload();
+          this.hint = this.hint + '，已请求重载配置';
+        }
+      } catch (err) {
+        this.fail('导入失败：', err as BusinessError);
+      }
+    }).catch((err: BusinessError): void => {
+      this.fail('选择文件失败：', err);
+    });
   }
 
   private refreshProxies(): void {
@@ -732,7 +831,72 @@ struct Index {
               this.onImport();
             })
 
-          this.smallHint('更新后若已连接会自动重载配置（validate → reload，失败回滚 .bak）。')
+          Text('自动更新')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 8 })
+          Row() {
+            Button('关闭')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.autoUpdateHours === 0 ? C_ACC : C_MUT)
+              .backgroundColor(this.autoUpdateHours === 0 ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .onClick((): void => {
+                this.onAutoUpdate(0);
+              })
+            Button('12 小时')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.autoUpdateHours === 12 ? C_ACC : C_MUT)
+              .backgroundColor(this.autoUpdateHours === 12 ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .onClick((): void => {
+                this.onAutoUpdate(12);
+              })
+            Button('24 小时')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.autoUpdateHours === 24 ? C_ACC : C_MUT)
+              .backgroundColor(this.autoUpdateHours === 24 ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .onClick((): void => {
+                this.onAutoUpdate(24);
+              })
+            Button('72 小时')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .fontColor(this.autoUpdateHours === 72 ? C_ACC : C_MUT)
+              .backgroundColor(this.autoUpdateHours === 72 ? '#16241f' : C_PANEL2)
+              .borderRadius(0)
+              .onClick((): void => {
+                this.onAutoUpdate(72);
+              })
+          }
+          .width('100%')
+          .borderRadius(10)
+          .border({ width: 1, color: C_LINE })
+          .clip(true)
+
+          Button('从本地文件导入 YAML')
+            .width('100%')
+            .height(42)
+            .margin({ top: 14 })
+            .fontSize(13)
+            .fontColor(C_TXT)
+            .backgroundColor('#182130')
+            .borderRadius(12)
+            .enabled(!this.busy)
+            .onClick((): void => {
+              this.onImportLocal();
+            })
+
+          this.smallHint('支持 Clash YAML 与 base64 编码的订阅内容；更新后若已连接会自动重载配置（validate → reload，失败回滚 .bak）。')
           this.smallHint(this.hint)
         }
         .width('100%')

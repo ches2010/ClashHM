@@ -10,6 +10,7 @@ export interface AppSettingsData {
   appMode: AppAccessMode;
   appList: string[];
   appLabels: Record<string, string>;
+  autoUpdateHours: number;
 }
 
 /** 轻量设置存储（filesDir/settings.json，tmp + rename 原子写）：协议栈 / MTU / 分应用 */
@@ -22,7 +23,7 @@ export class AppSettings {
   }
 
   static defaults(): AppSettingsData {
-    const d: AppSettingsData = { stack: 'system', mtu: 1400, appMode: 'off', appList: [], appLabels: {} };
+    const d: AppSettingsData = { stack: 'system', mtu: 1400, appMode: 'off', appList: [], appLabels: {}, autoUpdateHours: 0 };
     return d;
   }
 
@@ -74,6 +75,10 @@ export class AppSettings {
         }
         d.appList = list;
       }
+      if (parsed.autoUpdateHours === 0 || parsed.autoUpdateHours === 12 || parsed.autoUpdateHours === 24 ||
+        parsed.autoUpdateHours === 72) {
+        d.autoUpdateHours = parsed.autoUpdateHours;
+      }
       if (parsed.appLabels !== undefined && parsed.appLabels !== null) {
         const labels: Record<string, string> = {};
         const keys: string[] = Object.keys(parsed.appLabels);
@@ -102,7 +107,8 @@ export class AppSettings {
       }
       fs.renameSync(temporary, target);
       DiagLog.info('SET', 'saved stack=' + data.stack + ' mtu=' + data.mtu +
-        ' appMode=' + data.appMode + ' apps=' + data.appList.length);
+        ' appMode=' + data.appMode + ' apps=' + data.appList.length +
+        ' autoUpdate=' + data.autoUpdateHours);
     } catch (_e) {
       DiagLog.warn('SET', 'save settings failed');
     }
