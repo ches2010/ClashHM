@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, bundleManager } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ConnectionService, ConnectionSnapshot, ConnectionState } from '../commons/ConnectionService';
 import { DiagLog } from '../commons/DiagLog';
@@ -47,6 +47,7 @@ struct Index {
   @State appList: string[] = [];
   @State appLabels: Record<string, string> = {};
   @State activeTab: number = 0;
+  @State appVersion: string = '';
   @State mode: string = 'rule';
   @State testing: boolean = false;
   @State testedCount: number = 0;
@@ -59,6 +60,12 @@ struct Index {
     const ctx: common.UIAbilityContext = this.ctx();
     DiagLog.init(ctx.filesDir, 'ui');
     DiagLog.info('UI', 'Index aboutToAppear');
+    bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
+      .then((info: bundleManager.BundleInfo): void => {
+        this.appVersion = info.versionName;
+      })
+      .catch((): void => {
+      });
     ConnectionService.init(ctx);
     const saved: AppSettingsData = AppSettings.read(ctx.filesDir);
     this.stack = saved.stack;
@@ -95,6 +102,10 @@ struct Index {
     const msg: string = (err as BusinessError).message ?? String(err);
     this.hint = prefix + msg;
     DiagLog.error('UI', prefix + msg);
+  }
+
+  private versionLabel(): string {
+    return this.appVersion.length > 0 ? ('ClashHM ' + this.appVersion) : 'ClashHM';
   }
 
   private stateLabel(): string {
@@ -407,7 +418,7 @@ struct Index {
     this.delayCursor = 0;
     this.hint = '测速中…';
     DiagLog.info('UI', 'delay test start total=' + names.length);
-    const workers: number = names.length < 4 ? names.length : 4;
+    const workers: number = names.length < 8 ? names.length : 8;
     const tasks: Promise<void>[] = [];
     for (let i: number = 0; i < workers; i++) {
       tasks.push(this.delayWorker(names));
@@ -434,7 +445,7 @@ struct Index {
   private async delayOne(name: string): Promise<void> {
     this.setNodeStatus(name, 'testing');
     try {
-      const ms: number = await ClashApi.delay(name, TEST_URL, 5000);
+      const ms: number = await ClashApi.delay(name, TEST_URL, 3000);
       if (ms > 0) {
         const rows: DelayRow[] = this.delays.slice();
         rows.push({ name: name, delay: ms });
@@ -1131,7 +1142,7 @@ struct Index {
   @Builder
   setPage() {
     Column() {
-      this.pageHead('设置', 'ClashHM 0.4.12')
+      this.pageHead('设置', this.versionLabel())
       Scroll() {
         Column() {
           Text('协议栈')
@@ -1212,7 +1223,7 @@ struct Index {
               .fontSize(13)
               .fontColor(C_TXT)
             Blank()
-            Text('ClashHM 0.4.12')
+            Text(this.versionLabel())
               .fontSize(11)
               .fontColor(C_DIM)
           }
