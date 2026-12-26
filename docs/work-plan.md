@@ -47,7 +47,7 @@
 
 | 编号 | 任务 | 对应项 | 说明 |
 |---|---|---|---|
-| P3-1 | 正式签名脚本 + 发布说明 | M5 | 复用 `hap-sign-tool` 流程，文档化 DevEco 自动签名与 CI 签名 |
+| P3-1 | 发布说明 + 安装/签名指引（**未签名 HAP 为最终产物**，不做正式签名脚本） | M5 | 见 docs/release.md：Release 只提供 unsigned HAP + SHA256SUMS；用 DevEco 自动签名后安装；注意 `USE_FRAUD_APP_PICKER` ACL |
 | P3-2 | AGC `ohos.permission.VPN` 受限 ACL 申请 | D-07 / R1 | 上架与真机正式安装前置；附申请材料清单 |
 | P3-3 | 应用内「关于 / 免责声明 / 许可」页 | D-11 / R7 | GPL-3.0 源码与声明入口 |
 | P3-4 | 24 h 长稳 + 50 次连接成功率取样 | D-06 / §7.4 | 记录断连次数、成功率，形成数据表 |

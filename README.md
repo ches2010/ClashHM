@@ -4,21 +4,35 @@
 
 HarmonyOS 原生 Clash / mihomo 代理客户端（ArkTS/ArkUI + mihomo 内核 + 系统 TUN，双进程隔离）。
 
-> **状态：M0 工程骨架。** 技术方案已定稿；界面、内核桥与 VPN 扩展待开工。当前仓库包含工程骨架、方案文档与脚本占位。
-
+- 当前版本：v0.5.11（最新 Release 见 [Releases](https://github.com/ches2010/ClashHM/releases)）
 - 目标系统：HarmonyOS 7 / API 26（兼容下限 5.0.5(17)）
-- 目标架构：arm64-v8a（手机 / 折叠屏 / 平板 / 2in1）
+- 目标架构：arm64-v8a
 - 许可：GPL-3.0
 
-## 特性（规划）
+## 功能
 
-- 系统级 TUN（`VpnExtensionAbility`），规则 / 全局 / 直连热切换
-- 订阅导入：URL、本地 YAML、分享链接、二维码、`clash://` DeepLink
-- 策略组与节点选择、延迟测速（并发、可取消）、离线预选
-- 分应用代理（白名单 / 黑名单）
-- 实时流量、连接、日志、DNS 诊断
-- 三级后台保活、桌面卡片、实况窗
-- 本地 AES-256-GCM 加密备份、WebDAV 同步
+- 系统级 TUN（`VpnExtensionAbility`），协议栈 `system / gvisor / mixed`，MTU 1400
+- 订阅管理：多订阅列表（切换 / 删除）、URL 订阅（Clash YAML 或 base64）、本地 YAML 文件导入、自动更新（12 / 24 / 72 小时）
+- 节点与测速：分组与节点选择（global 模式走 GLOBAL 组）、逐节点测速（并发 8、3 s 超时）、实时进度与状态、按速度排序、定位当前节点
+- 分应用代理：白名单 / 黑名单，系统应用选择器（DeviceSecurityKit `antifraudPicker`）
+- 规则查看、活动连接（关闭单条 / 全部）、内核日志流（独立滚动框）
+- 实时流量、连接面板、模式热切换（规则 / 全局 / 直连）
+- 三级后台保活（specialScenarioProcessing → taskKeeping → dataTransfer 实况窗）、桌面 2×2 卡片
+- 健康探活 + 断线自动恢复、网络切换（Wi-Fi ↔ 蜂窝）自动恢复
+- 诊断日志导出（DiagExport，含设置、日志、netdiag、forms.json）
+- 深色「仪表」界面（底部页签：首页 / 订阅 / 节点 / 规则 / 分应用 / 活动 / 设置）
+
+## 下载与安装（未签名 HAP 为最终产物）
+
+本项目的最终产物就是 **未签名 HAP**：每个 GitHub Release 提供
+`ClashHM-<tag>-unsigned.hap` 与 `SHA256SUMS.txt`，仓库不提供正式签名包，也不含签名脚本。
+
+1. 从 [Releases](https://github.com/ches2010/ClashHM/releases) 下载 HAP 与 `SHA256SUMS.txt`，校验 SHA-256。
+2. 用 **DevEco Studio 的自动签名** 对未签名 HAP 重新签名后再安装（未签名 HAP 不能直接安装）。
+3. 注意：`module.json5` 声明了受限 ACL 权限 `ohos.permission.USE_FRAUD_APP_PICKER`（分应用系统选择器用）。
+   **签名 Profile 必须包含该 ACL**（DevEco 自动签名会申请并写入调试 Profile），否则安装报 `9568289`。
+   若复用了旧 `.p7b` 导致 ACL 没写进去：先移除 `~/.ohos/config` 下同名 `.p7b` 再自动签名。
+4. 完整步骤见 [docs/release.md](docs/release.md)。
 
 ## 架构
 
@@ -37,39 +51,23 @@ VPN 扩展进程（VpnExtensionAbility：TUN fd、长时任务、实况窗）
 ## 目录结构
 
 ```
-AppScope/                 应用级配置与资源
+AppScope/                 应用级配置与资源（图标、版本号）
 entry/                    主模块（ArkTS + NAPI + VPN 扩展）
-  src/main/ets/           pages / commons / vpnability / entryability
+  src/main/ets/           pages / commons / vpnability / entryability / formability / widget
   src/main/cpp/           N-API 桥（CMake）
-native/                   Go 内核桥与构建说明
+native/bridge/            Go 内核桥（libclash.so）
 scripts/                  构建、自检脚本
+scripts/ci/               CI 构建脚本（内核、HAP）
 third_party/LOCK.json     内核版本锁定
-docs/                     方案、调研、架构契约
-.github/workflows/ci.yml  CI 占位
+docs/                     方案、架构契约、CI、测试、发布
+.github/workflows/        CI 与自动发布
 ```
-
-## 路线图
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| M0 | 工程骨架、文档、CI 占位 | 进行中 |
-| M1 | 内核构建（libclash.so）+ N-API 桥 | 代码已入库（待本机编译验证） |
-| M2 | VpnExtensionAbility、TUN、连接状态机 | 代码已入库（待本机编译验证） |
-| M3 | 订阅、配置合成、controller 客户端、测速、代理模式 | 进行中（精简版已入库） |
-| M4 | 三级保活、卡片、实况窗、多端布局 | 代码已入库（待本机编译验证） |
-| M5 | 签名脚本、发布说明、合规材料 | 待开始 |
-
-## 开发环境
-
-- DevEco Studio 26.0.0+（含 HarmonyOS SDK API 26、Native 工具链、hdc）
-- OpenHarmony Go 1.24.5+（`GOOS=openharmony`，官方 Go 无法编 c-shared）
-- Node 18+（hvigor 需要 java，使用 DevEco 自带 jbr）
 
 ## 构建
 
 ```bash
-# 1. 首次：生成构建配置
-cp build-profile.example.json5 build-profile.json5   # 在 DevEco 中配置签名
+# 1. 首次：生成构建配置（在 DevEco 中配置签名）
+cp build-profile.example.json5 build-profile.json5
 
 # 2. 内核（首次或升级内核时）
 bash scripts/build-core.sh
@@ -78,22 +76,21 @@ bash scripts/build-core.sh
 bash scripts/build-hap.sh debug
 ```
 
-当前为 M1：先跑 `scripts/build-core.sh` 产出 `libclash.so`，再由 hvigor 编译 HAP。
-
 ## CI：自动构建未签名 HAP 与发布
 
 - 工作流 `.github/workflows/build-unsigned-hap.yml`（含 `core` job：公开 NDK + 补丁 Go 自动编 `libclash.so`）：
   - push main / PR → 构建未签名 HAP 并上传 artifact
   - push tag `v*` 或 Actions 手动填 tag → 自动创建/更新 GitHub Release（附 `ClashHM-<tag>-unsigned.hap` + `SHA256SUMS.txt`）
-- Command Line Tools 受华为许可限制不可公开分发，需要先配置来源：见 [docs/ci.md](docs/ci.md)
-- 未签名包真机安装步骤、应用内「导出日志」与 hdc 取日志：见 [docs/testing.md](docs/testing.md)
+- Command Line Tools 受华为许可限制不可公开分发，来源配置见 [docs/ci.md](docs/ci.md)
 
 ## 文档
 
+- [发布与安装说明（未签名 HAP）](docs/release.md)
 - [CI 与发布](docs/ci.md)
 - [真机测试与日志导出](docs/testing.md)
 - [开发技术方案 V1.0](docs/technical-plan.md)
 - [架构契约](docs/architecture.md)
+- [后续工作计划](docs/work-plan.md)
 - [生态调研](docs/research-ecosystem.md)
 - [鸿蒙 Clash 仓库清单](docs/repo-inventory.md)
 - [提效资产清单](docs/asset-list.md)
