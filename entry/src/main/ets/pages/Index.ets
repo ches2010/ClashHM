@@ -1,4 +1,5 @@
-import { common, bundleManager } from '@kit.AbilityKit';
+import { common, bundleManager, Want } from '@kit.AbilityKit';
+import { http } from '@kit.NetworkKit';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -58,6 +59,9 @@ struct Index {
   @State profiles: ProfileMeta[] = [];
   @State activeProfileId: string = '';
   @State sortBySpeed: boolean = false;
+  @State updateMsg: string = '';
+  @State updateChecking: boolean = false;
+  private logScroller: Scroller = new Scroller();
   private nodeScroller: Scroller = new Scroller();
   private logTimer: number = -1;
   @State mode: string = 'rule';
@@ -713,6 +717,64 @@ struct Index {
       clearInterval(this.logTimer);
       this.logTimer = -1;
     }
+  }
+
+  private checkUpdate(): void {
+    if (this.updateChecking) {
+      return;
+    }
+    this.updateChecking = true;
+    this.updateMsg = '检查中…';
+    const req: http.HttpRequest = http.createHttp();
+    const options: http.HttpRequestOptions = {
+      method: http.RequestMethod.GET,
+      connectTimeout: 10000,
+      readTimeout: 15000,
+      header: { 'User-Agent': 'ClashHM', 'Accept': 'application/vnd.github+json' }
+    };
+    req.request('https://api.github.com/repos/ches2010/ClashHM/releases/latest', options)
+      .then((res: http.HttpResponse): void => {
+        req.destroy();
+        this.updateChecking = false;
+        if (res.responseCode !== 200) {
+          this.updateMsg = '检查失败：HTTP ' + res.responseCode;
+          return;
+        }
+        const body: string = res.result as string;
+        const k: number = body.indexOf('"tag_name"');
+        if (k < 0) {
+          this.updateMsg = '检查失败：解析响应';
+          return;
+        }
+        const colon: number = body.indexOf(':', k);
+        const q1: number = body.indexOf('"', colon + 1);
+        const q2: number = body.indexOf('"', q1 + 1);
+        const tag: string = body.substring(q1 + 1, q2);
+        const latest: string = tag.indexOf('v') === 0 ? tag.substring(1) : tag;
+        if (latest === this.appVersion) {
+          this.updateMsg = '已是最新版本（' + this.appVersion + '）';
+        } else {
+          this.updateMsg = '发现新版本 ' + tag + '（当前 ' + this.appVersion + '）';
+        }
+      })
+      .catch((err: BusinessError): void => {
+        req.destroy();
+        this.updateChecking = false;
+        this.updateMsg = '检查失败：' + (err.message ?? String(err));
+      });
+  }
+
+  private openGitHub(): void {
+    const ctx: common.UIAbilityContext = this.ctx();
+    const want: Want = {
+      action: 'ohos.want.action.viewData',
+      uri: 'https://github.com/ches2010/ClashHM',
+      entities: ['entity.system.browsable']
+    };
+    ctx.startAbility(want).then((): void => {
+    }).catch((err: BusinessError): void => {
+      this.hint = '打开浏览器失败：' + (err.message ?? String(err));
+    });
   }
 
   private reloadProfiles(): void {
@@ -1734,27 +1796,87 @@ struct Index {
           .height(48)
           .border({ width: { bottom: 1 }, color: C_LINE })
 
+          Row() {
+            Text('检查更新')
+              .fontSize(13)
+              .fontColor(C_TXT)
+            Blank()
+            Button(this.updateChecking ? '检查中…' : '检查')
+              .height(28)
+              .fontSize(11)
+              .fontColor(C_ACC)
+              .backgroundColor('#16241f')
+              .borderRadius(14)
+              .border({ width: 1, color: '#2c5a47' })
+              .enabled(!this.updateChecking)
+              .onClick((): void => {
+                this.checkUpdate();
+              })
+          }
+          .width('100%')
+          .height(48)
+          .border({ width: { bottom: 1 }, color: C_LINE })
+          this.smallHint(this.updateMsg)
+
+          Text('项目简介')
+            .fontSize(11)
+            .fontColor(C_MUT)
+            .width('100%')
+            .padding({ top: 18, bottom: 6 })
+          Text('ClashHM 是面向 HarmonyOS 的 mihomo（Clash.Meta）客户端：通过系统 VPN 扩展接管流量，内置 mihomo 内核；支持订阅管理、节点与测速、分应用代理、协议栈切换、规则 / 全局 / 直连模式、流量与连接面板。源码以 GPL-3.0 发布。')
+            .fontSize(11)
+            .lineHeight(17)
+            .fontColor(C_MUT)
+            .width('100%')
+
+          Button('GitHub 项目页')
+            .width('100%')
+            .height(42)
+            .margin({ top: 12 })
+            .fontSize(13)
+            .fontColor(C_TXT)
+            .backgroundColor('#182130')
+            .borderRadius(12)
+            .onClick((): void => {
+              this.openGitHub();
+            })
+          this.smallHint('https://github.com/ches2010/ClashHM')
+
           Text('内核日志')
             .fontSize(11)
             .fontColor(C_MUT)
             .width('100%')
             .padding({ top: 18, bottom: 6 })
-          if (this.coreLogs.length === 0) {
-            Text('连接后显示内核日志（最近 60 条）')
-              .fontSize(11)
-              .fontColor(C_DIM)
+          Column() {
+            Scroll(this.logScroller) {
+              Column({ space: 4 }) {
+                if (this.coreLogs.length === 0) {
+                  Text('连接后显示内核日志（最近 60 条）')
+                    .fontSize(11)
+                    .fontColor(C_DIM)
+                    .width('100%')
+                } else {
+                  ForEach(this.coreLogs, (line: string, index: number): void => {
+                    Text(line)
+                      .fontSize(10)
+                      .fontColor(C_MUT)
+                      .width('100%')
+                  }, (line: string, index: number): string => index.toString() + ':' + line)
+                }
+              }
               .width('100%')
-          } else {
-            Column({ space: 4 }) {
-              ForEach(this.coreLogs, (line: string, index: number): void => {
-                Text(line)
-                  .fontSize(10)
-                  .fontColor(C_MUT)
-                  .width('100%')
-              }, (line: string, index: number): string => index.toString() + ':' + line)
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
+            .height(220)
+            .scrollBar(BarState.Auto)
+            .edgeEffect(EdgeEffect.None)
           }
+          .width('100%')
+          .padding(10)
+          .backgroundColor(C_PANEL2)
+          .borderRadius(10)
+          .border({ width: 1, color: C_LINE })
         }
         .width('100%')
         .padding({ left: 22, right: 22, bottom: 24 })
