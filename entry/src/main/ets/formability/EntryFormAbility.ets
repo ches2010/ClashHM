@@ -2,6 +2,7 @@ import { formBindingData, FormExtensionAbility, formInfo, formProvider } from '@
 import { Want } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { SessionStore, VpnStatus } from '../commons/SessionStore';
+import { DiagLog } from '../commons/DiagLog';
 
 /** 2×2 桌面卡片：显示连接状态，点击拉起应用 */
 export default class EntryFormAbility extends FormExtensionAbility {
@@ -45,11 +46,23 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
     const data: Record<string, string> = {};
     data['statusText'] = state;
-    data['hintText'] = '点击打开 ClashHM';
+    const now: Date = new Date();
+    const hh: string = ('0' + now.getHours().toString()).slice(-2);
+    const mm: string = ('0' + now.getMinutes().toString()).slice(-2);
+    data['hintText'] = '点击打开 · ' + hh + ':' + mm;
     return data;
   }
 
+  private log(msg: string): void {
+    try {
+      DiagLog.init(this.context.filesDir, 'ui');
+      DiagLog.info('WIDGET', msg);
+    } catch (_e) {
+    }
+  }
+
   onAddForm(want: Want): formBindingData.FormBindingData {
+    this.log('onAddForm called');
     let formId: string = '';
     if (want.parameters !== undefined) {
       const raw: Object | undefined = want.parameters[formInfo.FormParam.IDENTITY_KEY];
@@ -64,10 +77,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
         this.writeIds(ids);
       }
     }
+    this.log('onAddForm id=' + formId + ' total=' + this.readIds().length);
     return formBindingData.createFormBindingData(this.buildData());
   }
 
   onRemoveForm(formId: string): void {
+    this.log('onRemoveForm id=' + formId);
     const ids: string[] = this.readIds();
     const out: string[] = [];
     for (const i of ids) {
@@ -79,6 +94,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
   }
 
   onUpdateForm(formId: string): void {
+    this.log('onUpdateForm id=' + formId);
     formProvider.updateForm(formId, formBindingData.createFormBindingData(this.buildData()))
       .catch((): void => {
       });
